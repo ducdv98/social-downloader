@@ -130,11 +130,53 @@ VALIDATION_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("body", "expected_code"), VALIDATION_CASES)
-def test_from_validation_error(body: dict[str, Any], expected_code: str) -> None:
+def _fastapi_errors(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validate `body` with pydantic, then shape the errors the way FastAPI does.
+
+    FastAPI's RequestValidationError puts "body" in front of every `loc`,
+    so ("url",) becomes ("body", "url").
+    """
     with pytest.raises(ValidationError) as exc_info:
         ApiRequest.model_validate(body)
-    status, response = from_validation_error(exc_info.value)
+    return [
+        {**error, "loc": ("body", *error["loc"])} for error in exc_info.value.errors()
+    ]
+
+
+@pytest.mark.parametrize(("body", "expected_code"), VALIDATION_CASES)
+def test_from_validation_error(body: dict[str, Any], expected_code: str) -> None:
+    status, response = from_validation_error(_fastapi_errors(body))
     assert status == 400
     assert response.error.code == expected_code
     assert response.error.context is None
+
+
+# Errors FastAPI raises before pydantic ever sees ApiRequest. These shapes were
+# recorded from FastAPI's RequestValidationError.errors().
+RAW_ERROR_CASES = [
+    pytest.param(
+        [{"loc": ("body",), "type": "missing", "input": None}],
+        "error.api.link.missing",
+        id="empty body",
+    ),
+    pytest.param(
+        [{"loc": ("body", 1), "type": "json_invalid", "input": {}}],
+        "error.api.invalid_body",
+        id="broken json",
+    ),
+    pytest.param(
+        [{"loc": ("body",), "type": "model_attributes_type", "input": [1, 2]}],
+        "error.api.invalid_body",
+        id="body is a list",
+    ),
+    pytest.param([], "error.api.invalid_body", id="no errors at all"),
+]
+
+
+@pytest.mark.parametrize(("errors", "expected_code"), RAW_ERROR_CASES)
+def test_from_validation_error_raw(
+    errors: list[dict[str, Any]], expected_code: str
+) -> None:
+    status, response = from_validation_error(errors)
+    assert status == 400
+    assert response.error.code == expected_code

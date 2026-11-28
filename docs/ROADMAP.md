@@ -40,7 +40,7 @@ Take one step per session. Tick boxes as you go.
 
 - [x] Request model mirroring cobalt's schema (only `url` required)
 - [x] Response models: `redirect | tunnel | picker | local-processing | error`
-- [ ] Error mapping: dotted code, `context`, HTTP 400/500 (mapping functions done; FastAPI exception handlers not yet)
+- [x] Error mapping: dotted code, `context`, HTTP 400/500 (mapping functions plus FastAPI exception handlers in `api/app.py`)
 - [ ] Accept/Content-Type checks and a body size limit
 - [ ] `GET /` returns instance info
 - [ ] API tests covering every response type (using stubbed data)

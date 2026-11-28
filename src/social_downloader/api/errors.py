@@ -1,7 +1,6 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
-
-from pydantic import ValidationError
+from typing import Any
 
 from social_downloader.api.schemas import ErrorContext, ErrorInfo, ErrorResponse
 from social_downloader.domain.errors import ErrorCode
@@ -36,10 +35,14 @@ def critical_response(
     )
 
 
-def from_validation_error(exc: ValidationError) -> tuple[int, ErrorResponse]:
-    for error in exc.errors():
-        if error["loc"] == ("url",) and (
+def from_validation_error(
+    errors: Sequence[Mapping[str, Any]],
+) -> tuple[int, ErrorResponse]:
+    for error in errors:
+        if error["loc"] == ("body", "url") and (
             error["type"] == "missing" or not error["input"]
         ):
+            return error_response(ApiErrorCode.LINK_MISSING)
+        if error["loc"] == ("body",) and error["type"] == "missing":
             return error_response(ApiErrorCode.LINK_MISSING)
     return error_response(ApiErrorCode.INVALID_BODY)
