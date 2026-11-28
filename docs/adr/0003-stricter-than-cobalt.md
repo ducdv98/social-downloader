@@ -1,4 +1,4 @@
-# 0003: Two deliberate deviations from cobalt in the URL pipeline
+# 0003: Deliberate deviations from cobalt in the URL pipeline
 
 - **Status:** Accepted
 - **Date:** 2026-11-26
@@ -47,3 +47,25 @@ Option 2.
 - Both spots carry a `Deviation from cobalt (ADR 0003)` comment, so nobody "fixes"
   them back to parity.
 - `alias_url` now calls tldextract on every host (offline, cheap).
+
+## Amendment (2026-11-28): a URL that cannot be parsed gives `link.invalid`
+
+**Context.** cobalt parses the URL inside the request schema
+(`api/src/processing/schema.js` lines 5-7, `.transform(url => normalizeURL(url))`).
+When `new URL()` throws there, the error escapes zod, and `normalizeRequest`
+(`processing/request.js` lines 124-126) turns the rejected promise into
+`{ success: false }`, so the client gets `error.api.invalid_body`. Our schema only
+checks that `url` is a non-empty string (ADR 0004), and the pipeline runs after it
+in `process` (`api/app.py`). `urlsplit` accepts far more strings than `new URL()`
+does: `"abc"` parses, finds no host, and already gives `link.invalid`. Only input
+such as `https://[abc/` raises `ValueError`.
+
+**Decision.** `process` catches the `ValueError` from `normalize_url` and answers
+`error.api.link.invalid`. Exact parity isn't possible anyway, because the two
+parsers reject different strings, and "invalid link" tells the client where the
+problem is, which "invalid body" does not.
+
+**Consequences.**
+- Every unparseable or unknown link gives `link.invalid`, whichever parser step
+  rejects it. `invalid_body` now only means a body shape or type problem.
+- The test row `url that urlsplit rejects` in `tests/test_app.py` guards this.

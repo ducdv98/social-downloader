@@ -38,8 +38,9 @@ Option 2:
 - The domain stays free of pydantic, and the option types are checked by mypy
   (`--strict-equality` catches typos).
 - A malformed URL that makes `urlsplit` raise `ValueError` is no longer caught by the
-  schema, as cobalt's `new URL()` is. The service layer must catch it and return
-  `link.invalid`. This is still open.
+  schema, as cobalt's `new URL()` is. `process` in `api/app.py` catches it and returns
+  `link.invalid` (see the 2026-11-28 amendment to ADR 0003). For now `process` calls
+  the domain directly; a service layer arrives when there is more to orchestrate.
 - Two fields need explicit aliases because `to_camel` can't produce cobalt's spelling:
   `youtubeHLS` and `isHLS`. The metadata keys are not camelCase (`album_artist`), so
   `FileMetadata` doesn't use the camelCase base class.

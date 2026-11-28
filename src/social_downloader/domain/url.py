@@ -224,3 +224,11 @@ def extract(
             return Extracted(service_key, params)
 
     return ExtractError(ErrorCode.LINK_UNSUPPORTED, {"service": service_key})
+
+
+def normalize_url(url: str) -> str:
+    normalized = url.strip()
+    if normalized.startswith("https//"):
+        normalized = "https://" + normalized.removeprefix("https//")
+
+    return clean_url(alias_url(normalized))
