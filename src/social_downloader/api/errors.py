@@ -13,6 +13,8 @@ class ApiErrorCode(StrEnum):
     INVALID_BODY = "invalid_body"
     GENERIC = "generic"
     CRITICAL_CORE = "fetch.critical.core"
+    HEADER_ACCEPT = "header.accept"
+    HEADER_CONTENT_TYPE = "header.content_type"
 
 
 def error_response(

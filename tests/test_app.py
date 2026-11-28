@@ -7,12 +7,25 @@ from fastapi.testclient import TestClient
 from social_downloader.api.app import app
 
 URL = "https://twitter.com/u/status/1"
-JSON = {"content-type": "application/json"}
+# cobalt only accepts these two headers as JSON (api/src/core/api.js line 35).
+JSON = {"accept": "application/json", "content-type": "application/json"}
 
 
 @pytest.fixture
 def client() -> TestClient:
     return TestClient(app)
+
+
+@pytest.fixture
+def bare_client() -> TestClient:
+    """A client that sends only the headers a test gives it.
+
+    By default TestClient adds `accept: */*` to every request, so a test could
+    never send a request without an Accept header.
+    """
+    client = TestClient(app)
+    del client.headers["accept"]
+    return client
 
 
 def _error(code: str, context: dict[str, str] | None = None) -> dict[str, Any]:
@@ -151,6 +164,153 @@ def test_post(
     response = client.post("/", content=body, headers=JSON)
     assert response.status_code == status
     assert response.json() == expected
+
+
+GOOD = "application/json"
+GOOD_UTF8 = "application/json; charset=utf-8"
+
+# (headers sent, raw body, expected HTTP status, expected JSON response)
+# cobalt reference: api/src/core/api.js lines 125-133. Accept is checked first,
+# then Content-Type, and both run before the body is parsed.
+HEADER_CASES = [
+    # accepted values
+    pytest.param(
+        {"accept": GOOD, "content-type": GOOD},
+        _body(URL),
+        200,
+        _redirect(URL, "twitter"),
+        id="both plain json",
+    ),
+    pytest.param(
+        {"accept": GOOD_UTF8, "content-type": GOOD_UTF8},
+        _body(URL),
+        200,
+        _redirect(URL, "twitter"),
+        id="both json with utf-8 charset",
+    ),
+    pytest.param(
+        {"ACCEPT": GOOD, "Content-Type": GOOD},
+        _body(URL),
+        200,
+        _redirect(URL, "twitter"),
+        id="header names are case-insensitive",
+    ),
+    # bad Accept
+    pytest.param(
+        {"content-type": GOOD},
+        _body(URL),
+        400,
+        _error("header.accept"),
+        id="accept missing",
+    ),
+    pytest.param(
+        {"accept": "", "content-type": GOOD},
+        _body(URL),
+        400,
+        _error("header.accept"),
+        id="accept empty",
+    ),
+    pytest.param(
+        {"accept": "*/*", "content-type": GOOD},
+        _body(URL),
+        400,
+        _error("header.accept"),
+        id="accept wildcard",
+    ),
+    pytest.param(
+        {"accept": "Application/JSON", "content-type": GOOD},
+        _body(URL),
+        400,
+        _error("header.accept"),
+        id="accept value is case-sensitive",
+    ),
+    pytest.param(
+        {"accept": "application/json;charset=utf-8", "content-type": GOOD},
+        _body(URL),
+        400,
+        _error("header.accept"),
+        id="accept charset without the space",
+    ),
+    pytest.param(
+        {"accept": "application/json, text/plain", "content-type": GOOD},
+        _body(URL),
+        400,
+        _error("header.accept"),
+        id="accept with a list of types",
+    ),
+    pytest.param(
+        {"accept": "xapplication/json", "content-type": GOOD},
+        _body(URL),
+        400,
+        _error("header.accept"),
+        id="accept with text before (fullmatch, not search)",
+    ),
+    # bad Content-Type
+    pytest.param(
+        {"accept": GOOD},
+        _body(URL),
+        400,
+        _error("header.content_type"),
+        id="content-type missing",
+    ),
+    pytest.param(
+        {"accept": GOOD, "content-type": "text/plain"},
+        _body(URL),
+        400,
+        _error("header.content_type"),
+        id="content-type text",
+    ),
+    pytest.param(
+        {"accept": GOOD, "content-type": "application/json; charset=UTF-8"},
+        _body(URL),
+        400,
+        _error("header.content_type"),
+        id="content-type charset is case-sensitive",
+    ),
+    # order: headers before body, Accept before Content-Type
+    pytest.param(
+        {"accept": "*/*", "content-type": "text/plain"},
+        _body(URL),
+        400,
+        _error("header.accept"),
+        id="both bad gives accept first",
+    ),
+    pytest.param(
+        {"accept": "*/*", "content-type": GOOD},
+        b"{oops",
+        400,
+        _error("header.accept"),
+        id="bad accept wins over broken json",
+    ),
+    pytest.param(
+        {"accept": GOOD, "content-type": "text/plain"},
+        b"",
+        400,
+        _error("header.content_type"),
+        id="bad content-type wins over empty body",
+    ),
+]
+
+
+@pytest.mark.parametrize(("headers", "body", "status", "expected"), HEADER_CASES)
+def test_post_headers(
+    bare_client: TestClient,
+    headers: dict[str, str],
+    body: bytes,
+    status: int,
+    expected: dict[str, Any],
+) -> None:
+    response = bare_client.post("/", content=body, headers=headers)
+    assert response.status_code == status
+    assert response.json() == expected
+
+
+# The header check is only for POST /. Other routes must reach the router,
+# which answers 404 for an unknown path.
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_header_check_skips_other_paths(bare_client: TestClient, method: str) -> None:
+    response = bare_client.request(method, "/nope")
+    assert response.status_code == 404
 
 
 @pytest.fixture
