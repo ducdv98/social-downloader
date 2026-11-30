@@ -44,3 +44,20 @@ Option 2:
 - Two fields need explicit aliases because `to_camel` can't produce cobalt's spelling:
   `youtubeHLS` and `isHLS`. The metadata keys are not camelCase (`album_artist`), so
   `FileMetadata` doesn't use the camelCase base class.
+
+## Amendment (2026-11-30): `GET /` and the resolver seam
+- `GET /` keeps cobalt's exact shape, including the top-level `"cobalt"` key
+  (`{"cobalt": {version, url, startTime, turnstileSitekey?, services}, "git": {...}}`),
+  so existing cobalt clients can read our instance. Like cobalt's `serverInfo`, it is
+  built once at startup (a module-level `_INSTANCE_INFO`). Until settings (Phase 7) and
+  build info (Phase 8) exist, `url` is `""` and `git` is `{}`, the same as cobalt without
+  a `.git` folder. `InstanceInfoResponse` is not part of `ApiResponse`, which only
+  describes `POST /` answers.
+- `POST /` no longer builds its success response. It asks a `Resolver`
+  (`(url, Extracted) -> (status, body)`), chosen by FastAPI `Depends(get_resolver)`.
+  Today `get_resolver` returns a stub that answers with a redirect; tests swap in fakes
+  with `app.dependency_overrides`, so every response type (`tunnel`, `picker`,
+  `local-processing`, errors, critical) is tested through the real route. The real
+  extractors (Phase 3) and the extractor registry (Phase 4) plug in behind this seam
+  without changing the route. The resolver returns the same `(status, body)` pair as
+  `error_response`, so the route stays `_json(*...)` in every branch.

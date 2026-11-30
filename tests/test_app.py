@@ -1,10 +1,25 @@
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
+from importlib.metadata import version
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from social_downloader.api.app import app
+from social_downloader.api.app import Resolver, app, get_resolver
+from social_downloader.api.errors import critical_response, error_response
+from social_downloader.api.schemas import (
+    AudioInfo,
+    FileMetadata,
+    LocalProcessingResponse,
+    OutputInfo,
+    PickerItem,
+    PickerResponse,
+    ResponseModel,
+    TunnelResponse,
+)
+from social_downloader.domain.errors import ErrorCode
+from social_downloader.domain.url import Extracted
 
 URL = "https://twitter.com/u/status/1"
 # cobalt only accepts these two headers as JSON (api/src/core/api.js line 35).
@@ -289,6 +304,13 @@ HEADER_CASES = [
         _error("header.content_type"),
         id="bad content-type wins over empty body",
     ),
+    pytest.param(
+        {"accept": "*/*", "content-type": GOOD},
+        b"x" * 10_000,
+        400,
+        _error("header.accept"),
+        id="bad accept wins over oversized body",
+    ),
 ]
 
 
@@ -305,12 +327,148 @@ def test_post_headers(
     assert response.json() == expected
 
 
+LIMIT = 1024
+
+
+def _padded(size: int) -> bytes:
+    """A valid request body padded with trailing spaces to exactly `size` bytes.
+
+    Trailing whitespace is legal JSON, so the only thing that changes between
+    rows is the length: a padded body that passes the size check gets the
+    normal redirect answer.
+    """
+    body = _body(URL)
+    assert len(body) <= size
+    return body.ljust(size)
+
+
+def _chunks(body: bytes, size: int = 100) -> Iterator[bytes]:
+    """Yield the body in pieces.
+
+    When `content=` is a generator, httpx cannot know the length in advance, so
+    it sends `Transfer-Encoding: chunked` and no Content-Length header.
+    """
+    for start in range(0, len(body), size):
+        yield body[start : start + size]
+
+
+# (raw body, send it chunked?, expected HTTP status, expected JSON response)
+# cobalt reference: api/src/core/api.js lines 196-207. express.json({ limit: 1024 })
+# rejects when length > limit, and the error handler after it turns every parser
+# error into invalid_body with status 400 (not 413).
+SIZE_CASES = [
+    # with a Content-Length header
+    pytest.param(
+        _padded(LIMIT), False, 200, _redirect(URL, "twitter"), id="exactly the limit"
+    ),
+    pytest.param(
+        _padded(LIMIT + 1), False, 400, _error("invalid_body"), id="one byte over"
+    ),
+    pytest.param(
+        _padded(10_000), False, 400, _error("invalid_body"), id="far over the limit"
+    ),
+    # chunked: no Content-Length header, so the body itself must be measured
+    pytest.param(_body(URL), True, 200, _redirect(URL, "twitter"), id="chunked, small"),
+    pytest.param(
+        _padded(LIMIT), True, 200, _redirect(URL, "twitter"), id="chunked, at limit"
+    ),
+    pytest.param(
+        _padded(LIMIT + 1), True, 400, _error("invalid_body"), id="chunked, one over"
+    ),
+    pytest.param(
+        _padded(10_000), True, 400, _error("invalid_body"), id="chunked, far over"
+    ),
+]
+
+
+@pytest.mark.parametrize(("body", "chunked", "status", "expected"), SIZE_CASES)
+def test_post_body_size(
+    client: TestClient,
+    body: bytes,
+    chunked: bool,
+    status: int,
+    expected: dict[str, Any],
+) -> None:
+    content = _chunks(body) if chunked else body
+    response = client.post("/", content=content, headers=JSON)
+    assert response.status_code == status
+    assert response.json() == expected
+
+
 # The header check is only for POST /. Other routes must reach the router,
 # which answers 404 for an unknown path.
 @pytest.mark.parametrize("method", ["GET", "POST"])
 def test_header_check_skips_other_paths(bare_client: TestClient, method: str) -> None:
     response = bare_client.request(method, "/nope")
     assert response.status_code == 404
+
+
+# GET / returns instance info (cobalt reference: api/src/core/api.js lines 50-66
+# build it once at startup, lines 319-322 send it). The key is "cobalt" so that
+# existing cobalt clients can read it.
+HOUR_MS = 60 * 60 * 1000
+
+
+def _instance_info(client: TestClient) -> dict[str, Any]:
+    response = client.get("/")
+    assert response.status_code == 200
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def test_instance_info_status_and_content_type(client: TestClient) -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+
+
+def test_instance_info_body(client: TestClient) -> None:
+    body = _instance_info(client)
+    # startTime is checked in its own test, because its value changes every run.
+    start_time = body["cobalt"].pop("startTime")
+    assert isinstance(start_time, str)
+    assert body == {
+        "cobalt": {
+            # read from the installed package, so a version bump needs no test edit
+            "version": version("social-downloader"),
+            "url": "",
+            # the order of SERVICES in domain/url.py
+            "services": ["twitter", "youtube"],
+        },
+        # no git info until Phase 8; cobalt sends {} when .git is missing
+        "git": {},
+    }
+
+
+def test_instance_info_start_time(client: TestClient) -> None:
+    start_time = _instance_info(client)["cobalt"]["startTime"]
+    now_ms = time.time_ns() // 1_000_000
+    # a string of unix milliseconds, like cobalt's `${startTimestamp}`
+    assert isinstance(start_time, str)
+    assert start_time.isdigit()
+    # set when the app module was imported: not in the future, and not older
+    # than an hour (no test run takes that long)
+    assert now_ms - HOUR_MS <= int(start_time) <= now_ms
+
+
+def test_instance_info_computed_once(client: TestClient) -> None:
+    first = _instance_info(client)
+    time.sleep(0.01)  # long enough for the millisecond clock to move
+    second = _instance_info(client)
+    assert first == second
+
+
+def test_instance_info_has_no_turnstile_key(client: TestClient) -> None:
+    # sessions are off, so the key must be missing (not null), the same as
+    # JSON.stringify dropping `undefined` in cobalt
+    assert "turnstileSitekey" not in _instance_info(client)["cobalt"]
+
+
+def test_instance_info_skips_header_checks(bare_client: TestClient) -> None:
+    # bare_client sends no Accept header at all; the checks are for POST / only
+    response = bare_client.get("/")
+    assert response.status_code == 200
+    assert "cobalt" in response.json()
 
 
 @pytest.fixture
@@ -337,3 +495,205 @@ def test_unexpected_exception_gives_generic(crashing_client: TestClient) -> None
     response = crashing_client.post("/_test_crash")
     assert response.status_code == 400
     assert response.json() == _error("generic")
+
+
+# Every response type through POST /. The real extractors arrive in Phase 3, so
+# these tests swap the resolver for a fake with app.dependency_overrides.
+# tests/test_responses.py already pins each model's JSON keys; here we check
+# that the route sends the resolver's status and body unchanged.
+type UseResolver = Callable[[Resolver], TestClient]
+
+
+@pytest.fixture
+def use_resolver() -> Iterator[UseResolver]:
+    """Give the test a function that installs a fake resolver.
+
+    The override is removed after the test, so the fake never leaks into
+    other tests (dependency_overrides is a plain dict on the shared app).
+    """
+
+    def install(resolver: Resolver) -> TestClient:
+        app.dependency_overrides[get_resolver] = lambda: resolver
+        return TestClient(app)
+
+    yield install
+    app.dependency_overrides.clear()
+
+
+# (what the fake resolver returns, expected HTTP status, expected JSON response)
+RESOLVER_CASES = [
+    pytest.param(
+        (200, TunnelResponse(url="https://api.example/tunnel?id=1", filename="v.mp4")),
+        200,
+        {
+            "status": "tunnel",
+            "url": "https://api.example/tunnel?id=1",
+            "filename": "v.mp4",
+        },
+        id="tunnel",
+    ),
+    pytest.param(
+        (
+            200,
+            PickerResponse(
+                picker=[
+                    PickerItem(
+                        type="photo", url="https://i/1.jpg", thumb="https://t/1"
+                    ),
+                    PickerItem(type="video", url="https://v/2.mp4"),
+                ],
+                audio="https://a/bg.mp3",
+                audio_filename="bg.mp3",
+            ),
+        ),
+        200,
+        {
+            "status": "picker",
+            "picker": [
+                {"type": "photo", "url": "https://i/1.jpg", "thumb": "https://t/1"},
+                {"type": "video", "url": "https://v/2.mp4"},
+            ],
+            "audio": "https://a/bg.mp3",
+            "audioFilename": "bg.mp3",
+        },
+        id="picker with audio",
+    ),
+    pytest.param(
+        (
+            200,
+            PickerResponse(picker=[PickerItem(type="gif", url="https://v/3.mp4")]),
+        ),
+        200,
+        {"status": "picker", "picker": [{"type": "gif", "url": "https://v/3.mp4"}]},
+        id="picker without audio",
+    ),
+    pytest.param(
+        (
+            200,
+            LocalProcessingResponse(
+                type="merge",
+                service="youtube",
+                tunnel=["https://api/t?id=1", "https://api/t?id=2"],
+                output=OutputInfo(
+                    type="video/mp4",
+                    filename="v.mp4",
+                    metadata=FileMetadata(title="t", album_artist="a"),
+                    subtitles=True,
+                ),
+                audio=AudioInfo(
+                    copy=True, format="m4a", bitrate="128", cover=True, crop_cover=True
+                ),
+                isHLS=True,
+            ),
+        ),
+        200,
+        {
+            "status": "local-processing",
+            "type": "merge",
+            "service": "youtube",
+            "tunnel": ["https://api/t?id=1", "https://api/t?id=2"],
+            "output": {
+                "type": "video/mp4",
+                "filename": "v.mp4",
+                # ffmpeg metadata names, not camelCase (same as cobalt)
+                "metadata": {"title": "t", "album_artist": "a"},
+                "subtitles": True,
+            },
+            "audio": {
+                "copy": True,
+                "format": "m4a",
+                "bitrate": "128",
+                "cover": True,
+                "cropCover": True,
+            },
+            "isHLS": True,
+        },
+        id="local-processing full",
+    ),
+    pytest.param(
+        (
+            200,
+            LocalProcessingResponse(
+                type="remux",
+                service="twitter",
+                tunnel=["https://api/t?id=1"],
+                output=OutputInfo(type="video/mp4", filename="v.mp4"),
+            ),
+        ),
+        200,
+        {
+            "status": "local-processing",
+            "type": "remux",
+            "service": "twitter",
+            "tunnel": ["https://api/t?id=1"],
+            "output": {"type": "video/mp4", "filename": "v.mp4"},
+        },
+        id="local-processing minimal",
+    ),
+    pytest.param(
+        error_response(ErrorCode.LINK_UNSUPPORTED, {"service": "twitter"}),
+        400,
+        _error("link.unsupported", {"service": "twitter"}),
+        id="error with context",
+    ),
+    pytest.param(
+        critical_response(),
+        500,
+        {
+            "status": "error",
+            "error": {"code": "error.api.fetch.critical.core"},
+            "critical": True,
+        },
+        id="critical error",
+    ),
+]
+
+
+@pytest.mark.parametrize(("result", "status", "expected"), RESOLVER_CASES)
+def test_post_sends_resolver_result(
+    use_resolver: UseResolver,
+    result: tuple[int, ResponseModel],
+    status: int,
+    expected: dict[str, Any],
+) -> None:
+    client = use_resolver(lambda url, extracted: result)
+    response = client.post("/", content=_body(URL), headers=JSON)
+    assert response.status_code == status
+    assert response.json() == expected
+
+
+class SpyResolver:
+    """A fake resolver that remembers every call it gets."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Extracted]] = []
+
+    def __call__(self, url: str, extracted: Extracted) -> tuple[int, ResponseModel]:
+        self.calls.append((url, extracted))
+        return 200, TunnelResponse(url="https://api.example/t", filename="f")
+
+
+def test_resolver_gets_normalized_url_and_service(use_resolver: UseResolver) -> None:
+    spy = SpyResolver()
+    client = use_resolver(spy)
+    # alias (x.com) and cleaning (the query string) both happen before resolving
+    client.post("/", content=_body("https://x.com/u/status/1?s=20"), headers=JSON)
+    assert len(spy.calls) == 1
+    url, extracted = spy.calls[0]
+    assert url == URL
+    assert extracted.service == "twitter"
+
+
+def test_resolver_not_called_when_extract_fails(use_resolver: UseResolver) -> None:
+    spy = SpyResolver()
+    client = use_resolver(spy)
+    response = client.post("/", content=_body("https://twitter.com/u"), headers=JSON)
+    assert response.json() == _error("link.unsupported", {"service": "twitter"})
+    assert spy.calls == []
+
+
+def test_default_resolver_is_the_stub(client: TestClient) -> None:
+    # no override: the stub answers with a redirect, as before this change
+    assert app.dependency_overrides == {}
+    response = client.post("/", content=_body(URL), headers=JSON)
+    assert response.json() == _redirect(URL, "twitter")

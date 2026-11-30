@@ -135,3 +135,27 @@ type ApiResponse = Annotated[
     | ErrorResponse,
     Field(discriminator="status"),
 ]
+
+
+# GET / (instance info). Not part of ApiResponse, which is only for POST /.
+# cobalt reference: api/src/core/api.js lines 50-66, docs/api.md "GET /".
+
+
+class GitInfo(ResponseModel):
+    # cobalt reads these from .git; without it they are undefined and dropped.
+    commit: str | None = None
+    branch: str | None = None
+    remote: str | None = None
+
+
+class CobaltInfo(ResponseModel):
+    version: str
+    url: str
+    start_time: str  # unix milliseconds as a string, like cobalt
+    turnstile_sitekey: str | None = None
+    services: list[str]
+
+
+class InstanceInfoResponse(ResponseModel):
+    cobalt: CobaltInfo
+    git: GitInfo

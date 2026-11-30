@@ -41,9 +41,9 @@ Take one step per session. Tick boxes as you go.
 - [x] Request model mirroring cobalt's schema (only `url` required)
 - [x] Response models: `redirect | tunnel | picker | local-processing | error`
 - [x] Error mapping: dotted code, `context`, HTTP 400/500 (mapping functions plus FastAPI exception handlers in `api/app.py`)
-- [ ] Accept/Content-Type checks and a body size limit
-- [ ] `GET /` returns instance info
-- [ ] API tests covering every response type (using stubbed data)
+- [x] Accept/Content-Type checks and a body size limit
+- [x] `GET /` returns instance info
+- [x] API tests covering every response type (using stubbed data)
 
 ## Phase 3: First extractor (redirect only)
 
