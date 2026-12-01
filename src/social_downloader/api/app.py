@@ -1,9 +1,11 @@
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from importlib import metadata
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -22,11 +24,16 @@ from social_downloader.api.schemas import (
     ResponseModel,
 )
 from social_downloader.domain.errors import ErrorCode, ExtractError
+from social_downloader.domain.extractor import ExtractOptions, Extractor
 from social_downloader.domain.url import SERVICES, Extracted, extract, normalize_url
+from social_downloader.extractors.streamable import StreamableExtractor
+from social_downloader.infra.http import create_http_client
+from social_downloader.services.resolve import resolve
 
 _JSON_MEDIA_TYPE = re.compile(r"application/json(; charset=utf-8)?")
 _MAX_BODY_BYTES = 1024
-type Resolver = Callable[[str, Extracted], tuple[int, ResponseModel]]
+
+type Resolver = Callable[[ApiRequest, Extracted], Awaitable[tuple[int, ResponseModel]]]
 
 
 def _json(status: int, body: ResponseModel) -> JSONResponse:
@@ -35,12 +42,41 @@ def _json(status: int, body: ResponseModel) -> JSONResponse:
     )
 
 
-def stub_resolver(url: str, extracted: Extracted) -> tuple[int, ResponseModel]:
-    return 200, RedirectResponse(url=url, filename=extracted.service)
+def get_http_client(request: Request) -> httpx.AsyncClient:
+    client = getattr(request.app.state, "http_client", None)
+    if not isinstance(client, httpx.AsyncClient):
+        raise RuntimeError("No HTTP client in app.state: did the lifespan run?")
+    return client
 
 
-def get_resolver() -> Resolver:
-    return stub_resolver
+def get_resolver(
+    client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
+) -> Resolver:
+    extractors: dict[str, Extractor] = {
+        "streamable": StreamableExtractor(client),
+    }
+
+    async def resolver(
+        request: ApiRequest, extracted: Extracted
+    ) -> tuple[int, ResponseModel]:
+        if (
+            request.download_mode in ("mute", "audio")
+            or request.always_proxy
+            or request.local_processing == "forced"
+        ):
+            return error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
+
+        extract_options = ExtractOptions(
+            quality=request.video_quality,
+            is_audio_only=request.download_mode == "audio",
+        )
+
+        result = await resolve(extracted, extract_options, extractors)
+        if isinstance(result, ExtractError):
+            return error_response(result.code, result.context)
+        return 200, RedirectResponse(url=result.url, filename=result.filename)
+
+    return resolver
 
 
 _INSTANCE_INFO = InstanceInfoResponse(
@@ -53,7 +89,15 @@ _INSTANCE_INFO = InstanceInfoResponse(
     git=GitInfo(),
 )
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    async with create_http_client() as client:
+        app.state.http_client = client
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -103,16 +147,13 @@ async def process(
         normalized_url = normalize_url(request.url)
         extracted_result = extract(normalized_url)
 
-        if isinstance(extracted_result, ExtractError):
-            return _json(
-                *error_response(extracted_result.code, extracted_result.context)
-            )
-        else:
-            return _json(
-                *resolver(normalized_url, extracted_result),
-            )
     except ValueError:
         return _json(*error_response(ErrorCode.LINK_INVALID))
+
+    if isinstance(extracted_result, ExtractError):
+        return _json(*error_response(extracted_result.code, extracted_result.context))
+
+    return _json(*await resolver(request, extracted_result))
 
 
 @app.get("/")

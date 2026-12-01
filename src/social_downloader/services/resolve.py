@@ -1,0 +1,27 @@
+from collections.abc import Mapping
+
+from social_downloader.domain.errors import ErrorCode, ExtractError
+from social_downloader.domain.extractor import ExtractOptions, Extractor, ExtractResult
+from social_downloader.domain.url import Extracted
+
+_SERVICE_CONTEXT_CODES = frozenset({ErrorCode.FETCH_FAIL})
+
+
+async def resolve(
+    extracted: Extracted, options: ExtractOptions, extractors: Mapping[str, Extractor]
+) -> ExtractResult | ExtractError:
+    extractor = extractors.get(extracted.service)
+    if extractor is None:
+        return ExtractError(code=ErrorCode.SERVICE_UNSUPPORTED)
+
+    extracted_result = await extractor.extract(extracted.params, options)
+    if (
+        isinstance(extracted_result, ExtractError)
+        and extracted_result.code in _SERVICE_CONTEXT_CODES
+    ):
+        return ExtractError(
+            code=extracted_result.code,
+            context={"service": extracted.service, **extracted_result.context},
+        )
+
+    return extracted_result

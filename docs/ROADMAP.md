@@ -51,11 +51,11 @@ Take one step per session. Tick boxes as you go.
 **Concepts:** `async`/`await`, httpx `AsyncClient`, app lifespan, JSON parsing, timeouts.
 **Reference:** `processing/services/streamable.js`, `processing/match.js`.
 
-- [ ] `Extractor` Protocol and `ExtractResult` model
-- [ ] Shared httpx client created in the app lifespan
-- [ ] Streamable extractor
-- [ ] Integration test with a recorded response (respx)
-- [ ] End-to-end check with `curl`
+- [x] `Extractor` Protocol and `ExtractResult` model
+- [x] Shared httpx client created in the app lifespan
+- [x] Streamable extractor
+- [x] Integration test with a recorded response (respx)
+- [x] End-to-end check with `curl`
 
 ## Phase 4: Extractor framework and action decider
 

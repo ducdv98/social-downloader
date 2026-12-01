@@ -61,3 +61,18 @@ Option 2:
   extractors (Phase 3) and the extractor registry (Phase 4) plug in behind this seam
   without changing the route. The resolver returns the same `(status, body)` pair as
   `error_response`, so the route stays `_json(*...)` in every branch.
+
+## Amendment (2026-12-01): the real resolver and the services layer
+- `Resolver` is now async and takes the request: `(ApiRequest, Extracted) ->
+  Awaitable[(status, body)]`. The stub is gone from `api/app.py`; `get_resolver`
+  depends on `get_http_client` (the lifespan's shared client) and returns a closure over
+  `{"streamable": StreamableExtractor(client)}`. Tests in `tests/test_app.py` install
+  their own stub with an autouse fixture.
+- The resolver is the translation point between layers: it rejects requests that need a
+  tunnel (ADR 0005), turns `ApiRequest` into the domain `ExtractOptions`, calls
+  `services.resolve.resolve`, and turns `ExtractResult` / `ExtractError` back into
+  `RedirectResponse` / `error_response`. The services layer (cobalt's `match.js`) only
+  knows domain types: it picks the extractor (`service.unsupported` when there is none)
+  and adds `{"service": key}` to `fetch.fail`, as cobalt does.
+- `process` now wraps only `normalize_url` and `extract` in its `try`, so a
+  `ValueError` raised deeper (for example by an extractor) can't become `link.invalid`.

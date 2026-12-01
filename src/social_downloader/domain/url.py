@@ -81,6 +81,10 @@ SERVICES: dict[str, ServiceConfig] = {
         ),  # YouTube IDs are 11 characters
         subdomains=frozenset({"m", "music"}),
     ),
+    "streamable": ServiceConfig(
+        patterns=_patterns(":id", "o/:id", "s/:id", "e/:id"),
+        tester=lambda pattern: "id" in pattern and len(pattern["id"]) <= 6,
+    ),
 }
 
 

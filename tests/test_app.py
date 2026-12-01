@@ -2,6 +2,7 @@ import time
 from collections.abc import Callable, Iterator
 from importlib.metadata import version
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,12 +10,14 @@ from fastapi.testclient import TestClient
 from social_downloader.api.app import Resolver, app, get_resolver
 from social_downloader.api.errors import critical_response, error_response
 from social_downloader.api.schemas import (
+    ApiRequest,
     AudioInfo,
     FileMetadata,
     LocalProcessingResponse,
     OutputInfo,
     PickerItem,
     PickerResponse,
+    RedirectResponse,
     ResponseModel,
     TunnelResponse,
 )
@@ -54,9 +57,43 @@ def _body(url: str) -> bytes:
     return b'{"url": "' + url.encode() + b'"}'
 
 
-def _redirect(url: str, service: str) -> dict[str, Any]:
-    # The stub answers with the normalized url and the service key as filename.
-    return {"status": "redirect", "url": url, "filename": service}
+async def _stub_resolver(
+    request: ApiRequest, extracted: Extracted
+) -> tuple[int, ResponseModel]:
+    """Answers with a redirect that shows which service and params reached it.
+
+    The real resolver calls extractors over the network; tests/test_process.py
+    covers it. Here we only test the route, so every test in this file uses the
+    stub (see the autouse fixture below).
+    """
+    query = urlencode(sorted(extracted.params.items()))
+    return 200, RedirectResponse(
+        url=f"https://stub.example/{extracted.service}?{query}",
+        filename=extracted.service,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _use_stub_resolver() -> Iterator[None]:
+    app.dependency_overrides[get_resolver] = lambda: _stub_resolver
+    yield
+    app.dependency_overrides.clear()
+
+
+def _stub(service: str, **params: str) -> dict[str, Any]:
+    # What _stub_resolver answers for this service and these params.
+    query = urlencode(sorted(params.items()))
+    return {
+        "status": "redirect",
+        "url": f"https://stub.example/{service}?{query}",
+        "filename": service,
+    }
+
+
+# Success means alias_url, clean_url and extract all ran: x.com is only known
+# as twitter after aliasing, and a leftover query would fail the pattern match.
+TWITTER_OK = _stub("twitter", user="u", id="1")
+YOUTUBE_OK = _stub("youtube", id="dQw4w9WgXcQ")
 
 
 # (raw request body, expected HTTP status, expected JSON response)
@@ -109,26 +146,26 @@ POST_CASES = [
     # We answer invalid_body, because a list is not a request body.
     pytest.param(b"[1, 2]", 400, _error("invalid_body"), id="body is a list"),
     # success: the url goes through normalize_url and extract, then the stub
-    # answers with a redirect to the normalized url.
-    pytest.param(_body(URL), 200, _redirect(URL, "twitter"), id="valid request"),
+    # resolver answers with the service and params it received.
+    pytest.param(_body(URL), 200, TWITTER_OK, id="valid request"),
     pytest.param(
         b'{"url": "'
         + URL.encode()
         + b'", "downloadMode": "audio", "youtubeHLS": true}',
         200,
-        _redirect(URL, "twitter"),
+        TWITTER_OK,
         id="valid request with options",
     ),
     pytest.param(
         _body("https://x.com/u/status/1?s=20"),
         200,
-        _redirect(URL, "twitter"),
+        TWITTER_OK,
         id="x.com is aliased and the query is cleaned",
     ),
     pytest.param(
         _body("https://youtu.be/dQw4w9WgXcQ"),
         200,
-        _redirect("https://youtube.com/watch?v=dQw4w9WgXcQ", "youtube"),
+        YOUTUBE_OK,
         id="youtu.be is aliased",
     ),
     # cobalt: normalizeURL does url.replace(/^https\/\//, 'https://')
@@ -136,14 +173,14 @@ POST_CASES = [
     pytest.param(
         _body("https//youtu.be/dQw4w9WgXcQ"),
         200,
-        _redirect("https://youtube.com/watch?v=dQw4w9WgXcQ", "youtube"),
+        YOUTUBE_OK,
         id="https// typo is fixed",
     ),
     # The typo fix must slice the stripped string, not the raw input.
     pytest.param(
         _body("  https//youtu.be/dQw4w9WgXcQ"),
         200,
-        _redirect("https://youtube.com/watch?v=dQw4w9WgXcQ", "youtube"),
+        YOUTUBE_OK,
         id="https// typo with leading spaces",
     ),
     # pipeline errors (cobalt: api/src/core/api.js lines 248-263)
@@ -193,21 +230,21 @@ HEADER_CASES = [
         {"accept": GOOD, "content-type": GOOD},
         _body(URL),
         200,
-        _redirect(URL, "twitter"),
+        TWITTER_OK,
         id="both plain json",
     ),
     pytest.param(
         {"accept": GOOD_UTF8, "content-type": GOOD_UTF8},
         _body(URL),
         200,
-        _redirect(URL, "twitter"),
+        TWITTER_OK,
         id="both json with utf-8 charset",
     ),
     pytest.param(
         {"ACCEPT": GOOD, "Content-Type": GOOD},
         _body(URL),
         200,
-        _redirect(URL, "twitter"),
+        TWITTER_OK,
         id="header names are case-insensitive",
     ),
     # bad Accept
@@ -358,9 +395,7 @@ def _chunks(body: bytes, size: int = 100) -> Iterator[bytes]:
 # error into invalid_body with status 400 (not 413).
 SIZE_CASES = [
     # with a Content-Length header
-    pytest.param(
-        _padded(LIMIT), False, 200, _redirect(URL, "twitter"), id="exactly the limit"
-    ),
+    pytest.param(_padded(LIMIT), False, 200, TWITTER_OK, id="exactly the limit"),
     pytest.param(
         _padded(LIMIT + 1), False, 400, _error("invalid_body"), id="one byte over"
     ),
@@ -368,10 +403,8 @@ SIZE_CASES = [
         _padded(10_000), False, 400, _error("invalid_body"), id="far over the limit"
     ),
     # chunked: no Content-Length header, so the body itself must be measured
-    pytest.param(_body(URL), True, 200, _redirect(URL, "twitter"), id="chunked, small"),
-    pytest.param(
-        _padded(LIMIT), True, 200, _redirect(URL, "twitter"), id="chunked, at limit"
-    ),
+    pytest.param(_body(URL), True, 200, TWITTER_OK, id="chunked, small"),
+    pytest.param(_padded(LIMIT), True, 200, TWITTER_OK, id="chunked, at limit"),
     pytest.param(
         _padded(LIMIT + 1), True, 400, _error("invalid_body"), id="chunked, one over"
     ),
@@ -433,7 +466,7 @@ def test_instance_info_body(client: TestClient) -> None:
             "version": version("social-downloader"),
             "url": "",
             # the order of SERVICES in domain/url.py
-            "services": ["twitter", "youtube"],
+            "services": ["twitter", "youtube", "streamable"],
         },
         # no git info until Phase 8; cobalt sends {} when .git is missing
         "git": {},
@@ -497,8 +530,8 @@ def test_unexpected_exception_gives_generic(crashing_client: TestClient) -> None
     assert response.json() == _error("generic")
 
 
-# Every response type through POST /. The real extractors arrive in Phase 3, so
-# these tests swap the resolver for a fake with app.dependency_overrides.
+# Every response type through POST /. These tests swap the resolver for a fake
+# with app.dependency_overrides, because only redirects exist for real so far.
 # tests/test_responses.py already pins each model's JSON keys; here we check
 # that the route sends the resolver's status and body unchanged.
 type UseResolver = Callable[[Resolver], TestClient]
@@ -656,7 +689,12 @@ def test_post_sends_resolver_result(
     status: int,
     expected: dict[str, Any],
 ) -> None:
-    client = use_resolver(lambda url, extracted: result)
+    async def fake(
+        request: ApiRequest, extracted: Extracted
+    ) -> tuple[int, ResponseModel]:
+        return result
+
+    client = use_resolver(fake)
     response = client.post("/", content=_body(URL), headers=JSON)
     assert response.status_code == status
     assert response.json() == expected
@@ -666,22 +704,28 @@ class SpyResolver:
     """A fake resolver that remembers every call it gets."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[str, Extracted]] = []
+        self.calls: list[tuple[ApiRequest, Extracted]] = []
 
-    def __call__(self, url: str, extracted: Extracted) -> tuple[int, ResponseModel]:
-        self.calls.append((url, extracted))
+    async def __call__(
+        self, request: ApiRequest, extracted: Extracted
+    ) -> tuple[int, ResponseModel]:
+        self.calls.append((request, extracted))
         return 200, TunnelResponse(url="https://api.example/t", filename="f")
 
 
-def test_resolver_gets_normalized_url_and_service(use_resolver: UseResolver) -> None:
+def test_resolver_gets_request_and_extracted(use_resolver: UseResolver) -> None:
     spy = SpyResolver()
     client = use_resolver(spy)
-    # alias (x.com) and cleaning (the query string) both happen before resolving
-    client.post("/", content=_body("https://x.com/u/status/1?s=20"), headers=JSON)
+    raw = "https://x.com/u/status/1?s=20"
+    body = b'{"url": "' + raw.encode() + b'", "videoQuality": "480"}'
+    client.post("/", content=body, headers=JSON)
     assert len(spy.calls) == 1
-    url, extracted = spy.calls[0]
-    assert url == URL
-    assert extracted.service == "twitter"
+    request, extracted = spy.calls[0]
+    # the request arrives as sent; its options reach the resolver
+    assert request.url == raw
+    assert request.video_quality == "480"
+    # alias (x.com) and cleaning (the query string) happened before resolving
+    assert extracted == Extracted("twitter", {"user": "u", "id": "1"})
 
 
 def test_resolver_not_called_when_extract_fails(use_resolver: UseResolver) -> None:
@@ -690,10 +734,3 @@ def test_resolver_not_called_when_extract_fails(use_resolver: UseResolver) -> No
     response = client.post("/", content=_body("https://twitter.com/u"), headers=JSON)
     assert response.json() == _error("link.unsupported", {"service": "twitter"})
     assert spy.calls == []
-
-
-def test_default_resolver_is_the_stub(client: TestClient) -> None:
-    # no override: the stub answers with a redirect, as before this change
-    assert app.dependency_overrides == {}
-    response = client.post("/", content=_body(URL), headers=JSON)
-    assert response.json() == _redirect(URL, "twitter")

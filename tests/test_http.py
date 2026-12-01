@@ -1,0 +1,120 @@
+import asyncio
+from typing import Annotated
+
+import httpx
+import pytest
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+
+from social_downloader.api.app import app, get_http_client, lifespan
+from social_downloader.infra.http import HTTP_TIMEOUT, create_http_client
+
+# --- create_http_client ----------------------------------------------------------
+
+# (field, seconds). cobalt sets no timeout, so undici waits up to 300 s.
+# We fail fast instead: 5 s to connect, 10 s for every other phase.
+TIMEOUT_CASES = [
+    pytest.param("connect", 5.0, id="connect"),
+    pytest.param("read", 10.0, id="read"),
+    pytest.param("write", 10.0, id="write"),
+    pytest.param("pool", 10.0, id="pool"),
+]
+
+
+@pytest.mark.parametrize(("phase", "seconds"), TIMEOUT_CASES)
+def test_http_timeout_values(phase: str, seconds: float) -> None:
+    assert getattr(HTTP_TIMEOUT, phase) == seconds
+
+
+def test_client_uses_http_timeout() -> None:
+    client = create_http_client()
+    assert isinstance(client, httpx.AsyncClient)
+    assert client.timeout == HTTP_TIMEOUT
+
+
+def test_each_call_creates_a_new_client() -> None:
+    # A factory, not a module global: every app startup gets a fresh pool.
+    assert create_http_client() is not create_http_client()
+
+
+def test_async_with_closes_the_client() -> None:
+    async def scenario() -> httpx.AsyncClient:
+        async with create_http_client() as client:
+            assert not client.is_closed
+        return client
+
+    assert asyncio.run(scenario()).is_closed
+
+
+# --- lifespan on the real app -----------------------------------------------------
+
+
+def test_app_lifespan_opens_and_closes_client() -> None:
+    # Only `with TestClient(...)` runs the lifespan. A bare TestClient(app) skips it.
+    with TestClient(app):
+        client = app.state.http_client
+        assert isinstance(client, httpx.AsyncClient)
+        assert not client.is_closed
+    assert client.is_closed
+
+
+# --- lifespan + get_http_client on a probe app -----------------------------------
+#
+# A separate app with the same lifespan and one route that asks for the client.
+# This keeps test routes out of the real app.
+
+probe_app = FastAPI(lifespan=lifespan)
+
+
+@probe_app.get("/probe")
+def _probe(
+    client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
+) -> dict[str, int]:
+    return {"id": id(client)}
+
+
+def test_dependency_returns_client_from_lifespan() -> None:
+    with TestClient(probe_app) as c:
+        assert c.get("/probe").json()["id"] == id(probe_app.state.http_client)
+
+
+def test_requests_share_one_client() -> None:
+    with TestClient(probe_app) as c:
+        first = c.get("/probe").json()["id"]
+        second = c.get("/probe").json()["id"]
+    assert first == second
+
+
+def _bare_probe_app(state_value: object | None) -> FastAPI:
+    """A probe app with NO lifespan. Optionally puts a value in the state slot."""
+    bare = FastAPI()
+    if state_value is not None:
+        bare.state.http_client = state_value
+    bare.get("/probe")(_probe)
+    return bare
+
+
+# (value in app.state.http_client, or None for "never set")
+MISCONFIGURED_CASES = [
+    pytest.param(None, id="lifespan never ran"),
+    pytest.param("not a client", id="wrong type in state"),
+]
+
+
+@pytest.mark.parametrize("state_value", MISCONFIGURED_CASES)
+def test_dependency_without_lifespan_fails_loudly(state_value: object | None) -> None:
+    # A missing or wrong client is a setup bug. The dependency must raise,
+    # not quietly build a new client that nobody will ever close.
+    with pytest.raises(RuntimeError):
+        TestClient(_bare_probe_app(state_value)).get("/probe")
+
+
+def test_each_startup_creates_a_new_client() -> None:
+    # A closed client can't be reopened, so a restart must build a new one.
+    with TestClient(probe_app):
+        first = probe_app.state.http_client
+    with TestClient(probe_app):
+        second = probe_app.state.http_client
+    assert first is not second
+    assert first.is_closed
+    assert second.is_closed

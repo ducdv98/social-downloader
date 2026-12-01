@@ -6,6 +6,9 @@ class ErrorCode(StrEnum):
     LINK_INVALID = "link.invalid"
     LINK_UNSUPPORTED = "link.unsupported"
     SERVICE_DISABLED = "service.disabled"
+    FETCH_EMPTY = "fetch.empty"
+    FETCH_FAIL = "fetch.fail"
+    SERVICE_UNSUPPORTED = "service.unsupported"
 
 
 @dataclass(frozen=True)
