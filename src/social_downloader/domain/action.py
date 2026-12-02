@@ -6,6 +6,7 @@ from social_downloader.domain.options import (
     AudioBitrate,
     AudioFormat,
     DownloadMode,
+    LocalProcessing,
     OutputAudioFormat,
 )
 
@@ -33,7 +34,28 @@ class TunnelPlan:
     audio: AudioSettings | None = None
 
 
-type Plan = RedirectPlan | TunnelPlan
+@dataclass(frozen=True)
+class LocalPlan:
+    processing: ProcessingType
+    urls: tuple[str, ...]
+    audio: AudioSettings | None = None
+
+
+@dataclass(frozen=True)
+class DecideOptions:
+    convert_gif: bool
+    download_mode: DownloadMode
+    audio_format: AudioFormat
+    audio_bitrate: AudioBitrate
+    always_proxy: bool
+    local_processing: LocalProcessing
+
+
+type Plan = RedirectPlan | TunnelPlan | LocalPlan
+
+_EXTRA_PROCESSING: frozenset[ProcessingType] = frozenset(
+    {"merge", "remux", "mute", "gif", "audio"}
+)
 
 
 def choose_action(
@@ -60,7 +82,7 @@ def plan_action(
     *,
     audio_format: AudioFormat,
     audio_bitrate: AudioBitrate,
-) -> Plan:
+) -> RedirectPlan | TunnelPlan:
     match action:
         case "photo":
             return TunnelPlan(processing="proxy", urls=(result.url,))
@@ -114,3 +136,47 @@ def plan_action(
 
         case _:
             assert_never(action)
+
+
+def apply_overrides(
+    plan: RedirectPlan | TunnelPlan,
+    *,
+    always_proxy: bool,
+    local_processing: LocalProcessing,
+) -> Plan:
+
+    proxy = always_proxy or local_processing == "forced"
+    if proxy and isinstance(plan, RedirectPlan):
+        plan = TunnelPlan(processing="proxy", urls=(plan.url,))
+
+    if isinstance(plan, RedirectPlan):
+        return plan
+
+    if plan.is_hls:
+        return plan
+
+    if local_processing == "forced" or (
+        local_processing == "preferred" and plan.processing in _EXTRA_PROCESSING
+    ):
+        return LocalPlan(processing=plan.processing, urls=plan.urls, audio=plan.audio)
+
+    return plan
+
+
+def decide(result: ExtractResult, options: DecideOptions) -> Plan:
+    action = choose_action(
+        result, convert_gif=options.convert_gif, download_mode=options.download_mode
+    )
+
+    plan = plan_action(
+        result,
+        action,
+        audio_format=options.audio_format,
+        audio_bitrate=options.audio_bitrate,
+    )
+
+    return apply_overrides(
+        plan,
+        always_proxy=options.always_proxy,
+        local_processing=options.local_processing,
+    )

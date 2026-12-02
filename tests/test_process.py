@@ -123,7 +123,7 @@ def test_service_without_extractor(client: TestClient) -> None:
     assert response.json() == _error("service.unsupported")
 
 
-# --- Requests that need a tunnel (ADR 0005) ------------------------------------------
+# --- Plans that need a tunnel (ADR 0005) ----------------------------------------------
 
 TUNNEL_CASES = [
     pytest.param({"downloadMode": "audio"}, id="audio"),
@@ -134,15 +134,28 @@ TUNNEL_CASES = [
 
 
 @pytest.mark.parametrize("options", TUNNEL_CASES)
-def test_tunnel_request_is_rejected_before_fetching(
+def test_tunnel_plan_is_rejected(
     client: TestClient, options: dict[str, object]
 ) -> None:
+    # ADR 0005 amendment: the check runs on the plan, after extraction.
     with respx.mock(assert_all_called=False) as router:
         route = router.get(API).mock(return_value=httpx.Response(200, json=RECORDED))
         response = _post(client, **options)
     assert response.status_code == 400
     assert response.json() == _error("service.tunnel_unsupported")
-    assert not route.called  # rejected before any upstream request
+    assert route.called  # the extractor ran, then decide picked a tunnel
+
+
+def test_extractor_error_wins_over_tunnel_plan(client: TestClient) -> None:
+    # cobalt's order: match.js returns r.error before it calls matchAction.
+    api = "https://api.streamable.com/videos/XXXXXX"
+    with respx.mock(assert_all_called=True) as router:
+        router.get(api).mock(return_value=httpx.Response(404, text=NOT_FOUND_BODY))
+        response = _post(
+            client, url="https://streamable.com/XXXXXX", downloadMode="audio"
+        )
+    assert response.status_code == 400
+    assert response.json() == _error("fetch.empty")
 
 
 def test_url_errors_still_win_over_tunnel_check(client: TestClient) -> None:

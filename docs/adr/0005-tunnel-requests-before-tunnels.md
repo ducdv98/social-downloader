@@ -36,3 +36,25 @@ tunnel, before an extractor is called.
 - The check runs before extraction, so no upstream request is wasted.
 - This is a deviation from cobalt's API contract. Delete the code, its check and its
   tests when Phase 5 (tunnels) lands; Phase 4's action decider replaces the check.
+
+## Amendment (2026-12-02): the check runs on the plan, after extraction
+Phase 4 step 2e wired the action decider into the resolver, so the check now looks at
+what the request actually needs instead of guessing from its options:
+
+- The option check before extraction (`downloadMode` mute/audio, `alwaysProxy`,
+  `localProcessing: "forced"`) is gone.
+- The resolver runs the extractor, then `decide(result, DecideOptions(...))`. A
+  `RedirectPlan` gives the `redirect` response; a `TunnelPlan` or `LocalPlan` gives
+  `error.api.service.tunnel_unsupported`.
+
+Consequences:
+- The check is exact. It also catches `localProcessing: "preferred"` with a plan that
+  needs ffmpeg work (a `LocalPlan`), which the option check missed, and it will not
+  reject a future service whose muted video is a plain redirect.
+- One upstream request is now made before a tunnel request is rejected. This only
+  happens for requests we cannot serve yet, and only until Phase 5.
+- An extractor error now wins over `tunnel_unsupported` (a deleted video with
+  `downloadMode: "audio"` gives `fetch.empty`). This is cobalt's order: `match.js`
+  returns `r.error` before it calls `matchAction`.
+- The Phase 5 removal is now smaller: replace the `else` branch in the resolver with
+  the tunnel response, and delete `TUNNEL_UNSUPPORTED` and its tests.

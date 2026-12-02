@@ -1,4 +1,4 @@
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from typing import Any
 
 import pytest
@@ -6,10 +6,14 @@ import pytest
 from social_downloader.domain.action import (
     Action,
     AudioSettings,
+    DecideOptions,
+    LocalPlan,
     Plan,
     RedirectPlan,
     TunnelPlan,
+    apply_overrides,
     choose_action,
+    decide,
     plan_action,
 )
 from social_downloader.domain.extractor import ExtractResult
@@ -17,6 +21,7 @@ from social_downloader.domain.options import (
     AudioBitrate,
     AudioFormat,
     DownloadMode,
+    LocalProcessing,
     OutputAudioFormat,
 )
 
@@ -201,6 +206,10 @@ def test_tunnel_plan_has_no_audio_settings_by_default() -> None:
     assert TunnelPlan(processing="proxy", urls=(VIDEO,)).audio is None
 
 
+def test_local_plan_has_no_audio_settings_by_default() -> None:
+    assert LocalPlan(processing="proxy", urls=(VIDEO,)).audio is None
+
+
 @pytest.mark.parametrize(
     ("plan", "field"),
     [
@@ -209,13 +218,30 @@ def test_tunnel_plan_has_no_audio_settings_by_default() -> None:
             TunnelPlan(processing="proxy", urls=(VIDEO,)), "urls", id="tunnel"
         ),
         pytest.param(
+            LocalPlan(processing="merge", urls=(VIDEO, AUDIO)), "urls", id="local"
+        ),
+        pytest.param(
             AudioSettings(format="mp3", bitrate="128", copy=False),
             "copy",
             id="audio settings",
         ),
+        pytest.param(
+            DecideOptions(
+                convert_gif=True,
+                download_mode="auto",
+                audio_format="mp3",
+                audio_bitrate="128",
+                always_proxy=False,
+                local_processing="disabled",
+            ),
+            "always_proxy",
+            id="decide options",
+        ),
     ],
 )
-def test_plans_are_frozen(plan: Plan | AudioSettings, field: str) -> None:
+def test_plans_are_frozen(
+    plan: Plan | AudioSettings | DecideOptions, field: str
+) -> None:
     with pytest.raises(FrozenInstanceError):
         setattr(plan, field, "changed")
 
@@ -642,3 +668,209 @@ def test_choose_then_plan(
     # "best" so the audio rows exercise the hint path.
     plan = plan_action(result, action, audio_format="best", audio_bitrate="128")
     assert plan == expected
+
+
+# --- apply_overrides: alwaysProxy and localProcessing -------------------------------
+#
+# cobalt: match.js line 332 (`forced` turns on alwaysProxy) and match-action.js
+# lines 247-262:
+#   1. alwaysProxy turns a redirect into a proxy tunnel.
+#   2. Then, unless the plan is HLS: `forced` makes any tunnel local, and
+#      `preferred` makes a tunnel local only when it needs ffmpeg work
+#      (merge, remux, mute, audio, gif).
+# A redirect is never local under `preferred`: it needs no work.
+
+REDIRECT = RedirectPlan(url=VIDEO)
+PROXY = TunnelPlan(processing="proxy", urls=(VIDEO,))
+MERGE = TunnelPlan(processing="merge", urls=(VIDEO, AUDIO))
+AUDIO_TUNNEL = TunnelPlan(
+    processing="audio", urls=(AUDIO,), audio=_audio("mp3", copy=False)
+)
+
+# (input plan, always_proxy, local_processing, expected)
+OVERRIDE_CASES = [
+    # --- no override: nothing changes
+    pytest.param(REDIRECT, False, "disabled", REDIRECT, id="redirect, no override"),
+    pytest.param(PROXY, False, "disabled", PROXY, id="proxy tunnel, no override"),
+    pytest.param(MERGE, False, "disabled", MERGE, id="merge tunnel, no override"),
+    # --- alwaysProxy only touches redirects
+    pytest.param(REDIRECT, True, "disabled", PROXY, id="redirect + always_proxy"),
+    pytest.param(PROXY, True, "disabled", PROXY, id="proxy tunnel + always_proxy"),
+    pytest.param(MERGE, True, "disabled", MERGE, id="merge tunnel + always_proxy"),
+    # --- preferred: local only when ffmpeg work is needed
+    pytest.param(REDIRECT, False, "preferred", REDIRECT, id="redirect + preferred"),
+    pytest.param(
+        REDIRECT,
+        True,
+        "preferred",
+        PROXY,
+        id="redirect + always_proxy + preferred -> proxy stays on the server",
+    ),
+    pytest.param(PROXY, False, "preferred", PROXY, id="proxy tunnel + preferred"),
+    *[
+        pytest.param(
+            TunnelPlan(processing=processing, urls=(VIDEO,)),
+            False,
+            "preferred",
+            LocalPlan(processing=processing, urls=(VIDEO,)),
+            id=f"{processing} tunnel + preferred -> local",
+        )
+        for processing in ("merge", "remux", "mute", "audio", "gif")
+    ],
+    pytest.param(
+        MERGE,
+        False,
+        "preferred",
+        LocalPlan(processing="merge", urls=(VIDEO, AUDIO)),
+        id="merge keeps both urls",
+    ),
+    pytest.param(
+        AUDIO_TUNNEL,
+        False,
+        "preferred",
+        LocalPlan(processing="audio", urls=(AUDIO,), audio=_audio("mp3", copy=False)),
+        id="audio keeps its audio settings",
+    ),
+    # --- forced: always local, and implies always_proxy
+    pytest.param(
+        REDIRECT,
+        False,
+        "forced",
+        LocalPlan(processing="proxy", urls=(VIDEO,)),
+        id="redirect + forced -> proxy, then local",
+    ),
+    pytest.param(
+        PROXY,
+        False,
+        "forced",
+        LocalPlan(processing="proxy", urls=(VIDEO,)),
+        id="proxy tunnel + forced -> local",
+    ),
+    pytest.param(
+        MERGE,
+        True,
+        "forced",
+        LocalPlan(processing="merge", urls=(VIDEO, AUDIO)),
+        id="merge tunnel + always_proxy + forced -> local",
+    ),
+    # --- HLS never goes local
+    pytest.param(
+        TunnelPlan(processing="remux", urls=(VIDEO,), is_hls=True),
+        False,
+        "forced",
+        TunnelPlan(processing="remux", urls=(VIDEO,), is_hls=True),
+        id="hls remux + forced -> stays a tunnel",
+    ),
+    pytest.param(
+        TunnelPlan(processing="mute", urls=(VIDEO,), is_hls=True),
+        False,
+        "preferred",
+        TunnelPlan(processing="mute", urls=(VIDEO,), is_hls=True),
+        id="hls mute + preferred -> stays a tunnel",
+    ),
+    pytest.param(
+        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), is_hls=True),
+        True,
+        "forced",
+        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), is_hls=True),
+        id="hls merge + always_proxy + forced -> stays a tunnel",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("plan", "always_proxy", "local_processing", "expected"), OVERRIDE_CASES
+)
+def test_apply_overrides(
+    plan: RedirectPlan | TunnelPlan,
+    always_proxy: bool,
+    local_processing: LocalProcessing,
+    expected: Plan,
+) -> None:
+    result = apply_overrides(
+        plan, always_proxy=always_proxy, local_processing=local_processing
+    )
+    assert result == expected
+
+
+def test_apply_overrides_options_are_keyword_only() -> None:
+    call: Any = apply_overrides
+    with pytest.raises(TypeError):
+        call(REDIRECT, True, "forced")
+
+
+# --- decide: the three steps in a row -----------------------------------------------
+#
+# cobalt: match.js computes the mode flags (lines 50-52) and alwaysProxy (line 332),
+# then match-action.js picks the action, builds its params and applies the
+# overrides. Each step is tested in detail above; these rows only prove that every
+# option reaches the step that reads it.
+
+# The ApiRequest defaults. Each row changes only what it tests, with `replace`.
+BASE_OPTIONS = DecideOptions(
+    convert_gif=True,
+    download_mode="auto",
+    audio_format="mp3",
+    audio_bitrate="128",
+    always_proxy=False,
+    local_processing="disabled",
+)
+
+# (fields on the result, options that differ from BASE_OPTIONS, expected)
+DECIDE_CASES = [
+    pytest.param({}, {}, RedirectPlan(url=VIDEO), id="defaults -> redirect"),
+    pytest.param(
+        {"is_gif": True},
+        {"convert_gif": True},
+        TunnelPlan(processing="gif", urls=(VIDEO,)),
+        id="convert_gif reaches choose_action (on)",
+    ),
+    pytest.param(
+        {"is_gif": True},
+        {"convert_gif": False},
+        RedirectPlan(url=VIDEO),
+        id="convert_gif reaches choose_action (off)",
+    ),
+    pytest.param(
+        {},
+        {"download_mode": "mute"},
+        TunnelPlan(processing="mute", urls=(VIDEO,)),
+        id="download_mode reaches choose_action",
+    ),
+    pytest.param(
+        {},
+        {"download_mode": "audio", "audio_format": "opus", "audio_bitrate": "320"},
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            audio=_audio("opus", copy=False, bitrate="320"),
+        ),
+        id="audio_format and audio_bitrate reach plan_action",
+    ),
+    pytest.param(
+        {},
+        {"always_proxy": True},
+        TunnelPlan(processing="proxy", urls=(VIDEO,)),
+        id="always_proxy reaches apply_overrides",
+    ),
+    pytest.param(
+        {"audio_url": AUDIO},
+        {"local_processing": "preferred"},
+        LocalPlan(processing="merge", urls=(VIDEO, AUDIO)),
+        id="local_processing reaches apply_overrides (preferred)",
+    ),
+    pytest.param(
+        {},
+        {"local_processing": "forced"},
+        LocalPlan(processing="proxy", urls=(VIDEO,)),
+        id="local_processing reaches apply_overrides (forced)",
+    ),
+]
+
+
+@pytest.mark.parametrize(("fields", "changes", "expected"), DECIDE_CASES)
+def test_decide(
+    fields: dict[str, Any], changes: dict[str, Any], expected: Plan
+) -> None:
+    options = replace(BASE_OPTIONS, **changes)
+    assert decide(_result(**fields), options) == expected

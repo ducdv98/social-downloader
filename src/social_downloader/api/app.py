@@ -23,6 +23,7 @@ from social_downloader.api.schemas import (
     RedirectResponse,
     ResponseModel,
 )
+from social_downloader.domain.action import DecideOptions, RedirectPlan, decide
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor
 from social_downloader.domain.url import SERVICES, Extracted, extract, normalize_url
@@ -62,13 +63,6 @@ def get_resolver(
     async def resolver(
         request: ApiRequest, extracted: Extracted
     ) -> tuple[int, ResponseModel]:
-        if (
-            request.download_mode in ("mute", "audio")
-            or request.always_proxy
-            or request.local_processing == "forced"
-        ):
-            return error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
-
         extract_options = ExtractOptions(
             quality=request.video_quality,
             is_audio_only=request.download_mode == "audio",
@@ -77,7 +71,22 @@ def get_resolver(
         result = await resolve(extracted, extract_options, extractors)
         if isinstance(result, ExtractError):
             return error_response(result.code, result.context)
-        return 200, RedirectResponse(url=result.url, filename=result.filename)
+
+        plan = decide(
+            result,
+            DecideOptions(
+                convert_gif=request.convert_gif,
+                download_mode=request.download_mode,
+                audio_format=request.audio_format,
+                audio_bitrate=request.audio_bitrate,
+                always_proxy=request.always_proxy,
+                local_processing=request.local_processing,
+            ),
+        )
+
+        if isinstance(plan, RedirectPlan):
+            return 200, RedirectResponse(url=plan.url, filename=result.filename)
+        return error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
 
     return resolver
 
