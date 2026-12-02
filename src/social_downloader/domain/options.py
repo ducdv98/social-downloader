@@ -10,3 +10,4 @@ type VideoQuality = Literal[
     "max", "4320", "2160", "1440", "1080", "720", "480", "360", "240", "144"
 ]
 type LocalProcessing = Literal["disabled", "preferred", "forced"]
+type OutputAudioFormat = Literal["mp3", "ogg", "wav", "opus", "m4a"]

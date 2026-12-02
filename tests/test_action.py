@@ -5,6 +5,7 @@ import pytest
 
 from social_downloader.domain.action import (
     Action,
+    AudioSettings,
     Plan,
     RedirectPlan,
     TunnelPlan,
@@ -12,7 +13,12 @@ from social_downloader.domain.action import (
     plan_action,
 )
 from social_downloader.domain.extractor import ExtractResult
-from social_downloader.domain.options import DownloadMode
+from social_downloader.domain.options import (
+    AudioBitrate,
+    AudioFormat,
+    DownloadMode,
+    OutputAudioFormat,
+)
 
 VIDEO = "https://cdn.example/v.mp4"
 AUDIO = "https://cdn.example/a.m4a"
@@ -29,6 +35,7 @@ def _result(
     subtitles_url: str | None = None,
     needs_proxy: bool = False,
     needs_remux: bool = False,
+    best_audio: OutputAudioFormat | None = None,
 ) -> ExtractResult:
     """An ExtractResult with dummy url/filenames and only the given fields set."""
     return ExtractResult(
@@ -43,6 +50,7 @@ def _result(
         subtitles_url=subtitles_url,
         needs_proxy=needs_proxy,
         needs_remux=needs_remux,
+        best_audio=best_audio,
     )
 
 
@@ -60,6 +68,7 @@ def test_new_flags_default_to_false() -> None:
     assert result.subtitles_url is None
     assert result.needs_proxy is False
     assert result.needs_remux is False
+    assert result.best_audio is None
 
 
 # --- choose_action: the priority chain ----------------------------------------------
@@ -188,6 +197,10 @@ def test_tunnel_plan_is_not_hls_by_default() -> None:
     assert TunnelPlan(processing="proxy", urls=(VIDEO,)).is_hls is False
 
 
+def test_tunnel_plan_has_no_audio_settings_by_default() -> None:
+    assert TunnelPlan(processing="proxy", urls=(VIDEO,)).audio is None
+
+
 @pytest.mark.parametrize(
     ("plan", "field"),
     [
@@ -195,9 +208,14 @@ def test_tunnel_plan_is_not_hls_by_default() -> None:
         pytest.param(
             TunnelPlan(processing="proxy", urls=(VIDEO,)), "urls", id="tunnel"
         ),
+        pytest.param(
+            AudioSettings(format="mp3", bitrate="128", copy=False),
+            "copy",
+            id="audio settings",
+        ),
     ],
 )
-def test_plans_are_frozen(plan: Plan, field: str) -> None:
+def test_plans_are_frozen(plan: Plan | AudioSettings, field: str) -> None:
     with pytest.raises(FrozenInstanceError):
         setattr(plan, field, "changed")
 
@@ -334,13 +352,221 @@ PLAN_CASES = [
 
 @pytest.mark.parametrize(("fields", "action", "expected"), PLAN_CASES)
 def test_plan_action(fields: dict[str, Any], action: Action, expected: Plan) -> None:
-    assert plan_action(_result(**fields), action) == expected
+    # The audio options only matter for "audio"; any valid value works here.
+    plan = plan_action(
+        _result(**fields), action, audio_format="mp3", audio_bitrate="128"
+    )
+    assert plan == expected
 
 
-def test_audio_plan_is_not_implemented_yet() -> None:
-    # Temporary: step 2c replaces this test with the audio rows.
-    with pytest.raises(NotImplementedError):
-        plan_action(_result(), "audio")
+def test_plan_action_audio_options_are_keyword_only() -> None:
+    call: Any = plan_action
+    with pytest.raises(TypeError):
+        call(_result(), "audio", "mp3", "128")
+
+
+# --- plan_action: the audio plan ----------------------------------------------------
+#
+# cobalt: match-action.js lines 198-240.
+#   - The source is the separate audio track if there is one (`r.urls[1]`),
+#     otherwise the single file.
+#   - "best" + best_audio  -> proxy, no ffmpeg, the format the service serves.
+#   - "best", no best_audio -> ffmpeg "audio", copy into m4a (no re-encode).
+#   - any other format      -> ffmpeg "audio", re-encode at the bitrate.
+#   - HLS                   -> always ffmpeg "audio", never copy.
+# The vk/ok/loom "audio_not_supported" check is not here: the extractor
+# returns that error itself, once one of those services is ported
+# (ADR 0006, Consequences).
+
+
+def _audio(
+    fmt: OutputAudioFormat, *, copy: bool, bitrate: AudioBitrate = "128"
+) -> AudioSettings:
+    return AudioSettings(format=fmt, bitrate=bitrate, copy=copy)
+
+
+# (fields on the result, requested audio_format, requested audio_bitrate, expected)
+AUDIO_PLAN_CASES = [
+    # --- "best": proxy when the service already serves a known format
+    pytest.param(
+        {"best_audio": "mp3"},
+        "best",
+        "128",
+        TunnelPlan(processing="proxy", urls=(VIDEO,), audio=_audio("mp3", copy=False)),
+        id="best + best_audio mp3 -> proxy mp3",
+    ),
+    pytest.param(
+        {"best_audio": "opus"},
+        "best",
+        "128",
+        TunnelPlan(processing="proxy", urls=(VIDEO,), audio=_audio("opus", copy=False)),
+        id="best + best_audio opus -> proxy opus",
+    ),
+    # --- "best" without a hint: copy the audio stream into m4a
+    pytest.param(
+        {},
+        "best",
+        "128",
+        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("m4a", copy=True)),
+        id="best, no best_audio -> copy into m4a",
+    ),
+    # --- a specific format is always re-encoded, even when the service has it
+    pytest.param(
+        {},
+        "mp3",
+        "128",
+        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("mp3", copy=False)),
+        id="mp3 -> re-encode mp3",
+    ),
+    pytest.param(
+        {"best_audio": "mp3"},
+        "mp3",
+        "128",
+        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("mp3", copy=False)),
+        id="mp3 + best_audio mp3 -> still re-encode (only best proxies)",
+    ),
+    pytest.param(
+        {},
+        "ogg",
+        "128",
+        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("ogg", copy=False)),
+        id="ogg -> re-encode ogg",
+    ),
+    pytest.param(
+        {},
+        "wav",
+        "128",
+        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("wav", copy=False)),
+        id="wav -> re-encode wav",
+    ),
+    pytest.param(
+        {"best_audio": "mp3"},
+        "opus",
+        "128",
+        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("opus", copy=False)),
+        id="opus + best_audio mp3 -> re-encode opus",
+    ),
+    # --- the bitrate is passed through unchanged
+    pytest.param(
+        {},
+        "mp3",
+        "320",
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            audio=_audio("mp3", copy=False, bitrate="320"),
+        ),
+        id="bitrate 320 is kept",
+    ),
+    pytest.param(
+        {"best_audio": "mp3"},
+        "best",
+        "8",
+        TunnelPlan(
+            processing="proxy",
+            urls=(VIDEO,),
+            audio=_audio("mp3", copy=False, bitrate="8"),
+        ),
+        id="bitrate is kept on the proxy path too",
+    ),
+    # --- HLS: always ffmpeg, never copy
+    pytest.param(
+        {"is_hls": True, "best_audio": "mp3"},
+        "best",
+        "128",
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            is_hls=True,
+            audio=_audio("mp3", copy=False),
+        ),
+        id="hls + best + best_audio -> ffmpeg, not proxy",
+    ),
+    pytest.param(
+        {"is_hls": True},
+        "best",
+        "128",
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            is_hls=True,
+            audio=_audio("m4a", copy=False),
+        ),
+        id="hls + best, no best_audio -> m4a, copy off",
+    ),
+    pytest.param(
+        {"is_hls": True},
+        "mp3",
+        "128",
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            is_hls=True,
+            audio=_audio("mp3", copy=False),
+        ),
+        id="hls + mp3 -> re-encode, keeps is_hls",
+    ),
+    # --- a separate audio track is the source (cobalt's r.urls[1])
+    pytest.param(
+        {"audio_url": AUDIO},
+        "best",
+        "128",
+        TunnelPlan(processing="audio", urls=(AUDIO,), audio=_audio("m4a", copy=True)),
+        id="separate audio track is used, copy path",
+    ),
+    pytest.param(
+        {"audio_url": AUDIO, "best_audio": "opus"},
+        "best",
+        "128",
+        TunnelPlan(processing="proxy", urls=(AUDIO,), audio=_audio("opus", copy=False)),
+        id="separate audio track is used, proxy path",
+    ),
+    pytest.param(
+        {"audio_url": AUDIO},
+        "mp3",
+        "128",
+        TunnelPlan(processing="audio", urls=(AUDIO,), audio=_audio("mp3", copy=False)),
+        id="separate audio track is used, re-encode path",
+    ),
+    pytest.param(
+        {"audio_url": AUDIO, "is_hls": True},
+        "best",
+        "128",
+        TunnelPlan(
+            processing="audio",
+            urls=(AUDIO,),
+            is_hls=True,
+            audio=_audio("m4a", copy=False),
+        ),
+        id="separate audio track is used, hls path",
+    ),
+    # --- other video hints don't change an audio plan
+    pytest.param(
+        {"needs_proxy": True, "needs_remux": True, "subtitles_url": SUBS},
+        "best",
+        "128",
+        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("m4a", copy=True)),
+        id="video hints are ignored",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("fields", "audio_format", "audio_bitrate", "expected"), AUDIO_PLAN_CASES
+)
+def test_plan_audio(
+    fields: dict[str, Any],
+    audio_format: AudioFormat,
+    audio_bitrate: AudioBitrate,
+    expected: Plan,
+) -> None:
+    plan = plan_action(
+        _result(**fields),
+        "audio",
+        audio_format=audio_format,
+        audio_bitrate=audio_bitrate,
+    )
+    assert plan == expected
 
 
 # --- choose_action + plan_action together -------------------------------------------
@@ -385,6 +611,20 @@ PIPELINE_CASES = [
         TunnelPlan(processing="proxy", urls=(VIDEO,)),
         id="separate tracks, mute -> proxy video only",
     ),
+    pytest.param(
+        {},
+        True,
+        "audio",
+        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("m4a", copy=True)),
+        id="audio mode, no hint -> copy into m4a",
+    ),
+    pytest.param(
+        {"is_audio_only": True, "best_audio": "opus"},
+        True,
+        "mute",
+        TunnelPlan(processing="proxy", urls=(VIDEO,), audio=_audio("opus", copy=False)),
+        id="soundcloud-like audio-only media, mute -> proxy opus",
+    ),
 ]
 
 
@@ -399,4 +639,6 @@ def test_choose_then_plan(
 ) -> None:
     result = _result(**fields)
     action = choose_action(result, convert_gif=convert_gif, download_mode=download_mode)
-    assert plan_action(result, action) == expected
+    # "best" so the audio rows exercise the hint path.
+    plan = plan_action(result, action, audio_format="best", audio_bitrate="128")
+    assert plan == expected

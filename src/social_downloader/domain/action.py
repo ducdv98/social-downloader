@@ -2,10 +2,22 @@ from dataclasses import dataclass
 from typing import Literal, assert_never
 
 from social_downloader.domain.extractor import ExtractResult
-from social_downloader.domain.options import DownloadMode
+from social_downloader.domain.options import (
+    AudioBitrate,
+    AudioFormat,
+    DownloadMode,
+    OutputAudioFormat,
+)
 
 type Action = Literal["photo", "gif", "audio", "mute", "hls", "video"]
-type ProcessingType = Literal["proxy", "merge", "remux", "mute", "gif"]
+type ProcessingType = Literal["proxy", "merge", "remux", "mute", "gif", "audio"]
+
+
+@dataclass(frozen=True)
+class AudioSettings:
+    format: OutputAudioFormat
+    bitrate: AudioBitrate
+    copy: bool
 
 
 @dataclass(frozen=True)
@@ -18,6 +30,7 @@ class TunnelPlan:
     processing: ProcessingType
     urls: tuple[str, ...]
     is_hls: bool = False
+    audio: AudioSettings | None = None
 
 
 type Plan = RedirectPlan | TunnelPlan
@@ -41,7 +54,13 @@ def choose_action(
     return "video"
 
 
-def plan_action(result: ExtractResult, action: Action) -> Plan:
+def plan_action(
+    result: ExtractResult,
+    action: Action,
+    *,
+    audio_format: AudioFormat,
+    audio_bitrate: AudioBitrate,
+) -> Plan:
     match action:
         case "photo":
             return TunnelPlan(processing="proxy", urls=(result.url,))
@@ -70,6 +89,28 @@ def plan_action(result: ExtractResult, action: Action) -> Plan:
                 return TunnelPlan(processing="proxy", urls=(result.url,))
             return RedirectPlan(url=result.url)
         case "audio":
-            raise NotImplementedError("Audio-only download is not supported yet")
+            source = result.audio_url if result.audio_url is not None else result.url
+            processing: ProcessingType
+            fmt: OutputAudioFormat
+            copy: bool
+            if audio_format == "best":
+                if result.best_audio is not None:
+                    processing, fmt, copy = "proxy", result.best_audio, False
+                else:
+                    processing, fmt, copy = "audio", "m4a", True
+            else:
+                processing, fmt, copy = "audio", audio_format, False
+
+            if result.is_hls:
+                processing = "audio"
+                copy = False
+
+            return TunnelPlan(
+                processing=processing,
+                urls=(source,),
+                is_hls=result.is_hls,
+                audio=AudioSettings(format=fmt, bitrate=audio_bitrate, copy=copy),
+            )
+
         case _:
             assert_never(action)
