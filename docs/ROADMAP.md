@@ -63,8 +63,8 @@ Take one step per session. Tick boxes as you go.
 **Concepts:** Protocols, registries, the strategy pattern, decision tables, scraping embedded JSON, token caching.
 **Reference:** `processing/match-action.js`, `services/tiktok.js`, `services/twitter.js`, `processing/cookie/`.
 
-- [ ] Extractor registry (service key → extractor)
-- [ ] `decide(result, options) -> Plan`, pure, with a matrix of tests
+- [x] Extractor registry (service key → extractor)
+- [ ] `decide(result, options) -> Plan`, pure, with a matrix of tests (in progress: `choose_action` and `plan_action` done except audio; overrides and wiring left)
 - [ ] TikTok extractor (page-embedded JSON)
 - [ ] Twitter extractor (guest token + GraphQL + fallback)
 - [ ] Picker responses (multiple media items)

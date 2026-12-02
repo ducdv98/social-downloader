@@ -22,6 +22,14 @@ class ExtractResult:
     filename: str
     audio_filename: str
     metadata: FileMetadata = field(default_factory=FileMetadata)
+    is_photo: bool = False
+    is_gif: bool = False
+    is_hls: bool = False
+    is_audio_only: bool = False
+    audio_url: str | None = None
+    subtitles_url: str | None = None
+    needs_proxy: bool = False
+    needs_remux: bool = False
 
 
 class Extractor(Protocol):
