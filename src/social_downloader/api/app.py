@@ -1,6 +1,6 @@
 import re
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from importlib import metadata
 from typing import Annotated
@@ -26,7 +26,7 @@ from social_downloader.api.schemas import (
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor
 from social_downloader.domain.url import SERVICES, Extracted, extract, normalize_url
-from social_downloader.extractors.streamable import StreamableExtractor
+from social_downloader.extractors.registry import build_registry
 from social_downloader.infra.http import create_http_client
 from social_downloader.services.resolve import resolve
 
@@ -49,13 +49,16 @@ def get_http_client(request: Request) -> httpx.AsyncClient:
     return client
 
 
-def get_resolver(
-    client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
-) -> Resolver:
-    extractors: dict[str, Extractor] = {
-        "streamable": StreamableExtractor(client),
-    }
+def get_extractors(request: Request) -> Mapping[str, Extractor]:
+    extractors = getattr(request.app.state, "extractors", None)
+    if not isinstance(extractors, Mapping):
+        raise RuntimeError("No extractors in app.state: did the lifespan run?")
+    return extractors
 
+
+def get_resolver(
+    extractors: Annotated[Mapping[str, Extractor], Depends(get_extractors)],
+) -> Resolver:
     async def resolver(
         request: ApiRequest, extracted: Extracted
     ) -> tuple[int, ResponseModel]:
@@ -94,6 +97,7 @@ _INSTANCE_INFO = InstanceInfoResponse(
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     async with create_http_client() as client:
         app.state.http_client = client
+        app.state.extractors = build_registry(client)
         yield
 
 
