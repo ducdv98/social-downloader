@@ -12,6 +12,7 @@ from social_downloader.domain.extractor import Extractor
 from social_downloader.domain.url import SERVICES
 from social_downloader.extractors.registry import build_registry
 from social_downloader.extractors.streamable import StreamableExtractor
+from social_downloader.extractors.tiktok import TikTokExtractor
 
 
 @pytest.fixture
@@ -34,6 +35,12 @@ def test_every_registry_key_is_a_known_service(client: httpx.AsyncClient) -> Non
 def test_streamable_entry_uses_the_given_client(client: httpx.AsyncClient) -> None:
     extractor = build_registry(client)["streamable"]
     assert isinstance(extractor, StreamableExtractor)
+    assert extractor.client is client
+
+
+def test_tiktok_entry_uses_the_given_client(client: httpx.AsyncClient) -> None:
+    extractor = build_registry(client)["tiktok"]
+    assert isinstance(extractor, TikTokExtractor)
     assert extractor.client is client
 
 

@@ -466,7 +466,7 @@ def test_instance_info_body(client: TestClient) -> None:
             "version": version("social-downloader"),
             "url": "",
             # the order of SERVICES in domain/url.py
-            "services": ["twitter", "youtube", "streamable"],
+            "services": ["twitter", "youtube", "streamable", "tiktok"],
         },
         # no git info until Phase 8; cobalt sends {} when .git is missing
         "git": {},

@@ -85,6 +85,21 @@ SERVICES: dict[str, ServiceConfig] = {
         patterns=_patterns(":id", "o/:id", "s/:id", "e/:id"),
         tester=lambda pattern: "id" in pattern and len(pattern["id"]) <= 6,
     ),
+    "tiktok": ServiceConfig(
+        patterns=_patterns(
+            ":user/video/:postId",
+            "i18n/share/video/:postId",
+            ":shortLink",
+            "t/:shortLink",
+            ":user/photo/:postId",
+            "v/:postId.html",
+        ),
+        tester=lambda pattern: (
+            ("postId" in pattern and len(pattern["postId"]) <= 21)
+            or ("shortLink" in pattern and len(pattern["shortLink"]) <= 21)
+        ),
+        subdomains=frozenset({"vt", "vm", "m", "t", "pro"}),
+    ),
 }
 
 

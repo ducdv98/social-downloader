@@ -23,6 +23,10 @@ DOMAIN_DIR = Path(__file__).parent.parent / "src" / "social_downloader" / "domai
 FETCH_CODES = [
     pytest.param("fetch.empty", id="fetch.empty"),
     pytest.param("fetch.fail", id="fetch.fail"),
+    pytest.param("fetch.short_link", id="fetch.short_link"),
+    # content.* codes come from tiktok.js; other services reuse them later
+    pytest.param("content.post.unavailable", id="content.post.unavailable"),
+    pytest.param("content.post.age", id="content.post.age"),
 ]
 
 

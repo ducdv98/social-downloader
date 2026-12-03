@@ -419,6 +419,30 @@ TESTER_CASES = [
     pytest.param("twitter", {"id": "١٢٣"}, False, id="twitter non-ascii digits"),
     pytest.param("twitter", {"id": "12 3"}, False, id="twitter inner space"),
     pytest.param("twitter", {"id": ""}, False, id="twitter empty id"),
+    # tiktok: postId OR shortLink, each capped at 21. A missing key makes its
+    # half false (JS `undefined <= 21` is false), so it can't rescue the other.
+    pytest.param("tiktok", {"postId": "1" * 21}, True, id="tiktok postId at limit"),
+    pytest.param("tiktok", {"postId": "1" * 22}, False, id="tiktok postId over limit"),
+    pytest.param(
+        "tiktok", {"shortLink": "a" * 21}, True, id="tiktok shortLink at limit"
+    ),
+    pytest.param(
+        "tiktok", {"shortLink": "a" * 22}, False, id="tiktok shortLink over limit"
+    ),
+    pytest.param(
+        "tiktok",
+        {"shortLink": "a" * 30},
+        False,
+        id="tiktok missing postId must not pass a long shortLink",
+    ),
+    pytest.param(
+        "tiktok",
+        {"user": "@u", "postId": "1" * 30},
+        False,
+        id="tiktok missing shortLink must not pass a long postId",
+    ),
+    pytest.param("tiktok", {}, False, id="tiktok no params"),
+    pytest.param("tiktok", {"user": "@u"}, False, id="tiktok user only"),
 ]
 
 
@@ -442,6 +466,21 @@ def _tw(user: str, tweet_id: str, **extra: str) -> Extracted:
 _INVALID = ExtractError(ErrorCode.LINK_INVALID)
 _YT_UNSUPPORTED = ExtractError(ErrorCode.LINK_UNSUPPORTED, {"service": "youtube"})
 _TW_UNSUPPORTED = ExtractError(ErrorCode.LINK_UNSUPPORTED, {"service": "twitter"})
+_TT_UNSUPPORTED = ExtractError(ErrorCode.LINK_UNSUPPORTED, {"service": "tiktok"})
+
+# Real tiktok ids from cobalt's api/src/util/tests/tiktok.json.
+_TT_VIDEO_ID = "7195741644585454894"
+_TT_PHOTO_ID = "7231234675476532526"
+
+
+def _tt_post(post_id: str, user: str | None = None) -> Extracted:
+    params = {"postId": post_id} if user is None else {"user": user, "postId": post_id}
+    return Extracted("tiktok", params)
+
+
+def _tt_short(short_link: str) -> Extracted:
+    return Extracted("tiktok", {"shortLink": short_link})
+
 
 PIPELINE_CASES = [
     # --- youtube: real links ---
@@ -760,6 +799,114 @@ PIPELINE_CASES = [
         "https://twitter.co.uk/jack/status/20",
         _INVALID,
         id="tw wrong tld",
+    ),
+    # --- tiktok: one row per cobalt pattern ---
+    pytest.param(
+        f"https://www.tiktok.com/@fatfatmillycat/video/{_TT_VIDEO_ID}",
+        _tt_post(_TT_VIDEO_ID, user="@fatfatmillycat"),
+        id="tt real video (:user/video/:postId)",
+    ),
+    pytest.param(
+        f"https://www.tiktok.com/i18n/share/video/{_TT_VIDEO_ID}",
+        _tt_post(_TT_VIDEO_ID),
+        id="tt i18n share (i18n/share/video/:postId)",
+    ),
+    pytest.param(
+        "https://vt.tiktok.com/ZSabc123/",
+        _tt_short("ZSabc123"),
+        id="tt vt short link (:shortLink), trailing slash stripped",
+    ),
+    pytest.param(
+        "https://www.tiktok.com/t/ZTabc123/",
+        _tt_short("ZTabc123"),
+        id="tt t/ short link (t/:shortLink)",
+    ),
+    pytest.param(
+        f"https://www.tiktok.com/@matryoshk4/photo/{_TT_PHOTO_ID}",
+        _tt_post(_TT_PHOTO_ID, user="@matryoshk4"),
+        id="tt photo (:user/photo/:postId)",
+    ),
+    pytest.param(
+        f"https://m.tiktok.com/v/{_TT_VIDEO_ID}.html",
+        _tt_post(_TT_VIDEO_ID),
+        id="tt v/:postId.html, .html not in postId",
+    ),
+    # --- tiktok: cleaning and subdomains ---
+    pytest.param(
+        f"https://www.tiktok.com/@fatfatmillycat/video/{_TT_VIDEO_ID}"
+        "?is_from_webapp=1&sender_device=pc",
+        _tt_post(_TT_VIDEO_ID, user="@fatfatmillycat"),
+        id="tt query stripped (no whitelist)",
+    ),
+    pytest.param(
+        f"https://tiktok.com/@fatfatmillycat/video/{_TT_VIDEO_ID}",
+        _tt_post(_TT_VIDEO_ID, user="@fatfatmillycat"),
+        id="tt bare domain",
+    ),
+    pytest.param(
+        "https://vm.tiktok.com/ZMabc123/",
+        _tt_short("ZMabc123"),
+        id="tt vm subdomain",
+    ),
+    pytest.param(
+        "https://t.tiktok.com/ZTabc123",
+        _tt_short("ZTabc123"),
+        id="tt t subdomain",
+    ),
+    pytest.param(
+        f"https://pro.tiktok.com/@u/video/{_TT_VIDEO_ID}",
+        _tt_post(_TT_VIDEO_ID, user="@u"),
+        id="tt pro subdomain",
+    ),
+    pytest.param(
+        f"https://evil.tiktok.com/@u/video/{_TT_VIDEO_ID}",
+        _INVALID,
+        id="tt subdomain not allowed",
+    ),
+    pytest.param(
+        f"https://www.tiktok.co.uk/@u/video/{_TT_VIDEO_ID}",
+        _INVALID,
+        id="tt wrong tld",
+    ),
+    # --- tiktok: tester limits through the pipeline ---
+    pytest.param(
+        f"https://www.tiktok.com/@u/video/{'1' * 21}",
+        _tt_post("1" * 21, user="@u"),
+        id="tt postId at limit",
+    ),
+    pytest.param(
+        f"https://www.tiktok.com/@u/video/{'1' * 22}",
+        _TT_UNSUPPORTED,
+        id="tt postId over limit",
+    ),
+    pytest.param(
+        f"https://vt.tiktok.com/{'a' * 21}/",
+        _tt_short("a" * 21),
+        id="tt shortLink at limit",
+    ),
+    pytest.param(
+        f"https://vt.tiktok.com/{'a' * 22}/",
+        _TT_UNSUPPORTED,
+        id="tt shortLink over limit",
+    ),
+    # --- tiktok: no pattern matches ---
+    pytest.param(
+        "https://www.tiktok.com/@u/live",
+        _TT_UNSUPPORTED,
+        id="tt unknown path",
+    ),
+    pytest.param(
+        "https://www.tiktok.com/",
+        _TT_UNSUPPORTED,
+        id="tt empty path",
+    ),
+    # Known quirk copied from cobalt on purpose: a profile page is one path
+    # segment, so it matches ":shortLink". The extractor fails it later
+    # (fetch.short_link in step 3d). Don't "fix" this row without an ADR.
+    pytest.param(
+        "https://www.tiktok.com/@fatfatmillycat",
+        _tt_short("@fatfatmillycat"),
+        id="tt profile page matches :shortLink (cobalt quirk)",
     ),
     # --- not a link at all ---
     pytest.param("", _INVALID, id="empty string"),

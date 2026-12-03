@@ -9,6 +9,9 @@ class ErrorCode(StrEnum):
     FETCH_EMPTY = "fetch.empty"
     FETCH_FAIL = "fetch.fail"
     SERVICE_UNSUPPORTED = "service.unsupported"
+    FETCH_SHORT_LINK = "fetch.short_link"
+    CONTENT_POST_UNAVAILABLE = "content.post.unavailable"
+    CONTENT_POST_AGE = "content.post.age"
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,166 @@
+"""Integration tests: real client, real extractor, real recorded TikTok pages.
+
+Recorded on 2026-12-02 from https://www.tiktok.com/@i/video/<id> with cobalt's
+User-Agent, then trimmed by tests/fixtures/tiktok/trim.py (which says how to
+re-record). The ids are cobalt's own test links (api/src/util/tests/tiktok.json):
+
+    video.html            7195741644585454894   "long link video"
+    photo.html            7231234675476532526   "images"
+    deleted.html          7120851458451417478   "long link inexistent"
+    age_restricted.html   7415757181145877793   "age restricted video"
+
+Expected values are read from the fixtures, so re-recording needs no edits
+unless TikTok changes the shape (the quirk tests below fail first if it does).
+"""
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import respx
+
+from social_downloader.domain.errors import ErrorCode, ExtractError
+from social_downloader.domain.extractor import ExtractOptions, ExtractResult
+from social_downloader.extractors.tiktok import TikTokExtractor
+from social_downloader.infra.http import create_http_client
+
+FIXTURES = Path(__file__).parent / "fixtures" / "tiktok"
+
+_START = '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
+
+VIDEO_ID = "7195741644585454894"
+PHOTO_ID = "7231234675476532526"
+DELETED_ID = "7120851458451417478"
+AGE_ID = "7415757181145877793"
+
+
+def _html(name: str) -> str:
+    return (FIXTURES / f"{name}.html").read_text(encoding="utf-8")
+
+
+def _detail(name: str) -> dict[str, Any]:
+    # json.loads decodes /, so values here are the real URLs.
+    raw = _html(name).split(_START, 1)[1].split("</script>", 1)[0]
+    detail: dict[str, Any] = json.loads(raw)["__DEFAULT_SCOPE__"]["webapp.video-detail"]
+    return detail
+
+
+def _item(name: str) -> dict[str, Any]:
+    item: dict[str, Any] = _detail(name)["itemInfo"]["itemStruct"]
+    return item
+
+
+def _run(post_id: str, html: str, audio: bool = False) -> ExtractResult | ExtractError:
+    """Run the real extractor and client, with respx answering for TikTok."""
+
+    async def scenario() -> ExtractResult | ExtractError:
+        async with create_http_client() as client:
+            options = ExtractOptions(quality="1080", is_audio_only=audio)
+            return await TikTokExtractor(client).extract({"postId": post_id}, options)
+
+    page = f"https://www.tiktok.com/@i/video/{post_id}"
+    # assert_all_called: fail if the extractor never asked for this URL.
+    # assert_all_mocked (on by default): fail on any request without a route.
+    with respx.mock(assert_all_called=True) as router:
+        route = router.get(page).mock(return_value=httpx.Response(200, text=html))
+        result = asyncio.run(scenario())
+    assert route.call_count == 1
+    return result
+
+
+# --- The recordings still have the quirks the extractor relies on ----------------
+
+
+def test_every_recording_has_the_exact_script_tag() -> None:
+    for name in ("video", "photo", "deleted", "age_restricted"):
+        assert _START in _html(name), name
+
+
+def test_recording_escapes_slashes_like_the_real_page() -> None:
+    html = _html("video")
+    assert "https://" not in html
+    assert "https:\\u002F\\u002F" in html
+    assert _item("video")["video"]["playAddr"].startswith("https://")
+
+
+def test_video_recording_has_what_we_read() -> None:
+    detail = _detail("video")
+    assert detail["statusMsg"] == ""
+    item = detail["itemInfo"]["itemStruct"]
+    assert item["author"]["uniqueId"] == "fatfatmillycat"
+    assert item["video"]["playAddr"]
+    assert "imagePost" not in item
+    assert "isContentClassified" not in item  # missing must mean False
+
+
+def test_photo_recording_has_images_and_no_play_addr() -> None:
+    item = _item("photo")
+    assert "imagePost" in item
+    assert item["video"]["playAddr"] == ""
+
+
+def test_deleted_and_age_restricted_look_the_same() -> None:
+    # cobalt's "age restricted video" test link no longer reaches the
+    # isContentClassified branch for an anonymous visitor: it looks deleted.
+    expected = {"statusCode": 10204, "statusMsg": "item doesn't exist"}
+    assert _detail("deleted") == expected
+    assert _detail("age_restricted") == expected
+
+
+# --- Results ---------------------------------------------------------------------
+
+
+def test_recorded_video() -> None:
+    assert _run(VIDEO_ID, _html("video")) == ExtractResult(
+        url=_item("video")["video"]["playAddr"],
+        filename=f"tiktok_fatfatmillycat_{VIDEO_ID}.mp4",
+        audio_filename=f"tiktok_fatfatmillycat_{VIDEO_ID}_audio",
+        needs_proxy=True,
+    )
+
+
+# (post id, fixture, expected)
+RECORDED_ERROR_CASES = [
+    pytest.param(
+        PHOTO_ID,
+        "photo",
+        ExtractError(ErrorCode.FETCH_EMPTY),
+        id="photo post (temporary, until the picker)",
+    ),
+    pytest.param(
+        DELETED_ID,
+        "deleted",
+        ExtractError(ErrorCode.CONTENT_POST_UNAVAILABLE),
+        id="deleted",
+    ),
+    pytest.param(
+        AGE_ID,
+        "age_restricted",
+        ExtractError(ErrorCode.CONTENT_POST_UNAVAILABLE),
+        id="age restricted looks deleted",
+    ),
+]
+
+
+@pytest.mark.parametrize(("post_id", "fixture", "expected"), RECORDED_ERROR_CASES)
+def test_recorded_errors(post_id: str, fixture: str, expected: ExtractError) -> None:
+    assert _run(post_id, _html(fixture)) == expected
+
+
+def test_unmocked_request_never_reaches_the_internet() -> None:
+    # Only the video page has a route. Asking for another id must fail loudly
+    # inside the test, not quietly call the real site.
+    async def scenario() -> ExtractResult | ExtractError:
+        async with create_http_client() as client:
+            options = ExtractOptions(quality="1080", is_audio_only=False)
+            return await TikTokExtractor(client).extract({"postId": "1"}, options)
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"https://www.tiktok.com/@i/video/{VIDEO_ID}").mock(
+            return_value=httpx.Response(200, text=_html("video"))
+        )
+        with pytest.raises(AssertionError):
+            asyncio.run(scenario())
