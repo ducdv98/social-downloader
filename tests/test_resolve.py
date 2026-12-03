@@ -19,7 +19,7 @@ from social_downloader.domain.extractor import (
 from social_downloader.domain.url import Extracted
 from social_downloader.services.resolve import resolve
 
-OPTIONS = ExtractOptions(quality="1080", is_audio_only=False)
+OPTIONS = ExtractOptions(quality="1080", is_audio_only=False, full_audio=False)
 EXTRACTED = Extracted("streamable", {"id": "p9cln4"})
 RESULT = ExtractResult(
     url="https://cdn.example/v.mp4",

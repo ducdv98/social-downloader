@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, ExtractResult
+from social_downloader.domain.options import OutputAudioFormat
 from social_downloader.domain.url import extract, normalize_url
 from social_downloader.infra.http import GENERIC_USER_AGENT
 
@@ -15,6 +16,8 @@ _DATA_START = '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application
 _DATA_END = "</script>"
 _SHORT_LINK_USER_AGENT: Final = GENERIC_USER_AGENT.partition(" Chrome/1")[0]
 
+_MP3_MARKER: Final = "mime_type=audio_mpeg"
+
 
 class _Author(BaseModel):
     unique_id: str = Field(alias="uniqueId")
@@ -22,6 +25,10 @@ class _Author(BaseModel):
 
 class _Video(BaseModel):
     play_addr: str = Field(alias="playAddr", default="")
+
+
+class _Music(BaseModel):
+    play_url: str = Field(alias="playUrl", default="")
 
 
 class _ImagePost(BaseModel): ...
@@ -32,6 +39,7 @@ class _ItemStruct(BaseModel):
     is_content_classified: bool = Field(alias="isContentClassified", default=False)
     video: _Video = Field(default_factory=_Video)
     image_post: _ImagePost | None = Field(alias="imagePost", default=None)
+    music: _Music = Field(default_factory=_Music)
 
 
 class _ItemInfo(BaseModel):
@@ -97,7 +105,7 @@ class TikTokExtractor:
         location: str | None = response.headers.get("location")
         if not location:
             return ExtractError(ErrorCode.FETCH_SHORT_LINK)
-        post_id = _post_id_from_location(response.headers.get("location"))
+        post_id = _post_id_from_location(location)
         if not post_id:
             return ExtractError(ErrorCode.FETCH_SHORT_LINK)
         return post_id
@@ -147,18 +155,44 @@ class TikTokExtractor:
 
         if item.is_content_classified:
             return ExtractError(ErrorCode.CONTENT_POST_AGE)
+
         if item.author is None:
-            return ExtractError(ErrorCode.FETCH_EMPTY)
-        if item.image_post is not None:
-            return ExtractError(ErrorCode.FETCH_EMPTY)  # temporary
-        if item.video.play_addr == "":
             return ExtractError(ErrorCode.FETCH_EMPTY)
 
         base = f"tiktok_{item.author.unique_id}_{post_id}"
+
+        if not options.is_audio_only:
+            if item.image_post is not None:
+                return ExtractError(ErrorCode.FETCH_EMPTY)  # temporary
+            if item.video.play_addr == "":
+                return ExtractError(ErrorCode.FETCH_EMPTY)
+            return ExtractResult(
+                url=item.video.play_addr,
+                filename=f"{base}.mp4",
+                audio_filename=f"{base}_audio",
+                needs_proxy=True,
+                headers=headers,
+            )
+
+        audio_url = item.video.play_addr
+        audio_filename = f"{base}_audio"
+
+        if options.full_audio or audio_url == "":
+            audio_url = item.music.play_url
+            audio_filename = f"{audio_filename}_original"
+
+        if audio_url == "":
+            return ExtractError(ErrorCode.FETCH_EMPTY)
+
+        best_audio: OutputAudioFormat | None = (
+            "mp3" if _MP3_MARKER in audio_url else None
+        )
+
         return ExtractResult(
-            url=item.video.play_addr,
+            url=audio_url,
             filename=f"{base}.mp4",
-            audio_filename=f"{base}_audio",
-            needs_proxy=True,
+            audio_filename=audio_filename,
+            is_audio_only=True,
+            best_audio=best_audio,
             headers=headers,
         )

@@ -1,8 +1,8 @@
 """extractors/tiktok.py with hand-made pages.
 
-3b: the video result, 3c: cookies, 3d: short links.
+3b: the video result, 3c: cookies, 3d: short links, 3e-1: audio.
 
-cobalt: api/src/processing/services/tiktok.js, lines 9-73 and 88-123;
+cobalt: api/src/processing/services/tiktok.js, lines 9-123 and 162-172;
 api/src/processing/cookie/manager.js, lines 145-156 (updateCookie).
 The recorded pages are in test_tiktok_recorded.py.
 """
@@ -18,6 +18,7 @@ import pytest
 
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor, ExtractResult
+from social_downloader.domain.options import OutputAudioFormat
 from social_downloader.extractors.tiktok import PAGE_URL, SHORT_URL, TikTokExtractor
 from social_downloader.infra.http import GENERIC_USER_AGENT
 
@@ -94,13 +95,16 @@ def _run(
     params: dict[str, str] | None = None,
     audio: bool = False,
     follow_redirects: bool = False,
+    full_audio: bool = False,
 ) -> ExtractResult | ExtractError:
     async def scenario() -> ExtractResult | ExtractError:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(
             transport=transport, follow_redirects=follow_redirects
         ) as client:
-            options = ExtractOptions(quality="1080", is_audio_only=audio)
+            options = ExtractOptions(
+                quality="1080", is_audio_only=audio, full_audio=full_audio
+            )
             return await TikTokExtractor(client).extract(
                 {"postId": POST_ID} if params is None else params, options
             )
@@ -228,13 +232,6 @@ SUCCESS_CASES = [
 @pytest.mark.parametrize("handler", SUCCESS_CASES)
 def test_video_result(handler: Handler) -> None:
     assert _run(handler) == RESULT
-
-
-def test_audio_only_returns_the_same_result() -> None:
-    # cobalt line 92 uses the same playAddr for audio. Our decider already turns
-    # download_mode "audio" into the audio action, which reads result.url.
-    # Step 3e adds tiktokFullAudio and the music fallback.
-    assert _run(_text(_found(_item())), audio=True) == RESULT
 
 
 def test_filename_uses_author_and_post_id() -> None:
@@ -374,6 +371,222 @@ FAILURE_CASES = [
 @pytest.mark.parametrize(("handler", "expected"), FAILURE_CASES)
 def test_failures(handler: Handler, expected: ExtractError) -> None:
     assert _run(handler) == expected
+
+
+# --- Audio (3e-1) ----------------------------------------------------------------
+#
+# cobalt lines 88-100 and 162-170: in audio mode (or for a photo post) the audio
+# is playAddr; tiktokFullAudio, or no playAddr, switches to music.playUrl (the
+# "original sound") and adds "_original" to the name; "mime_type=audio_mpeg" in
+# the chosen URL gives best_audio "mp3". Row ids start with the spec's step.
+
+MUSIC = (
+    "https://v16-webapp-prime.tiktok.com/video/tos/music/"
+    "?a=1988&mime_type=audio_mpeg&qs=6"
+)
+# A music URL that ends in .mp3 but has no marker: cobalt only reads the marker.
+MUSIC_NO_MARKER = "https://sf16-ies-music.tiktokcdn.com/obj/7070284727403481899.mp3"
+AUDIO_MP4 = "https://v16-webapp-prime.tiktok.com/video/tos/m4a/?mime_type=audio_mp4"
+PLAY_MP3 = "https://v16-webapp-prime.tiktok.com/video/tos/x/?mime_type=audio_mpeg"
+_PHOTO: dict[str, Any] = {"images": [{"imageURL": {"urlList": []}}]}
+
+
+def _audio(
+    url: str, *, original: bool = False, best: OutputAudioFormat | None = None
+) -> ExtractResult:
+    suffix = "_audio_original" if original else "_audio"
+    return ExtractResult(
+        url=url,
+        # required field; the audio plan never reads it
+        filename=f"tiktok_fatfatmillycat_{POST_ID}.mp4",
+        audio_filename=f"tiktok_fatfatmillycat_{POST_ID}{suffix}",
+        # cobalt's isAudioOnly: true. choose_action then always picks "audio".
+        is_audio_only=True,
+        best_audio=best,
+        # needs_proxy stays False: the audio plan never reads it
+    )
+
+
+def _without(key: str, **overrides: Any) -> dict[str, Any]:
+    return {k: v for k, v in _item(**overrides).items() if k != key}
+
+
+# (page, audio, full_audio, expected)
+AUDIO_CASES = [
+    # step 2: a photo post outside audio mode is still the temporary error
+    pytest.param(
+        _found(
+            _item(imagePost=_PHOTO, video={"playAddr": ""}, music={"playUrl": MUSIC})
+        ),
+        False,
+        True,
+        _EMPTY,
+        id="2 photo post, full_audio but not audio mode (temporary)",
+    ),
+    # step 3: not audio mode means the video, whatever full_audio says
+    pytest.param(
+        _found(_item(music={"playUrl": MUSIC})),
+        False,
+        True,
+        RESULT,
+        id="3 full_audio without audio mode is ignored",
+    ),
+    # step 4: audio from the video's own file
+    pytest.param(
+        _found(_item()),
+        True,
+        False,
+        _audio(PLAY),
+        id="4 audio mode uses playAddr (mime_type=video_mp4: no hint)",
+    ),
+    pytest.param(
+        _found(_item(music={"playUrl": MUSIC})),
+        True,
+        False,
+        _audio(PLAY),
+        id="4 music is ignored without full_audio",
+    ),
+    pytest.param(
+        _found(_item(imagePost=_PHOTO, video={"playAddr": PLAY})),
+        True,
+        False,
+        _audio(PLAY),
+        id="4 photo post with a playAddr uses it too",
+    ),
+    # step 5: the original sound
+    pytest.param(
+        _found(_item(music={"playUrl": MUSIC})),
+        True,
+        True,
+        _audio(MUSIC, original=True, best="mp3"),
+        id="5 full_audio uses music.playUrl",
+    ),
+    pytest.param(
+        _found(_item(video={"playAddr": ""}, music={"playUrl": MUSIC})),
+        True,
+        False,
+        _audio(MUSIC, original=True, best="mp3"),
+        id="5 empty playAddr falls back to music",
+    ),
+    pytest.param(
+        _found(_item(video={"width": 576}, music={"playUrl": MUSIC})),
+        True,
+        False,
+        _audio(MUSIC, original=True, best="mp3"),
+        id="5 video without playAddr falls back to music",
+    ),
+    pytest.param(
+        _found(
+            _item(imagePost=_PHOTO, video={"playAddr": ""}, music={"playUrl": MUSIC})
+        ),
+        True,
+        False,
+        _audio(MUSIC, original=True, best="mp3"),
+        id="5 photo post in audio mode uses music (no picker needed)",
+    ),
+    pytest.param(
+        _found(_item(music={"playUrl": MUSIC}), escape_slashes=True),
+        True,
+        True,
+        _audio(MUSIC, original=True, best="mp3"),
+        id="5 escaped slashes in music.playUrl",
+    ),
+    # step 6: nothing to download (deviation: cobalt returns urls "" or crashes
+    # into fetch.critical when music is missing)
+    pytest.param(
+        _found(_item()),
+        True,
+        True,
+        _EMPTY,
+        id="6 full_audio with empty music.playUrl (the real anonymous page)",
+    ),
+    pytest.param(
+        _found(_without("music")),
+        True,
+        True,
+        _EMPTY,
+        id="6 full_audio with no music object",
+    ),
+    pytest.param(
+        _found(_item(music={"id": "7070284727403481899"})),
+        True,
+        True,
+        _EMPTY,
+        id="6 music without playUrl",
+    ),
+    pytest.param(
+        _found(_item(video={"playAddr": ""})),
+        True,
+        False,
+        _EMPTY,
+        id="6 no playAddr and empty music",
+    ),
+    pytest.param(
+        _found(_item(imagePost=_PHOTO, video={"playAddr": ""})),
+        True,
+        False,
+        _EMPTY,
+        id="6 photo post in audio mode with empty music (the real photo page)",
+    ),
+    # step 7: the mp3 hint comes only from the marker in the chosen URL
+    pytest.param(
+        _found(_item(music={"playUrl": MUSIC_NO_MARKER})),
+        True,
+        True,
+        _audio(MUSIC_NO_MARKER, original=True),
+        id="7 .mp3 path without the marker gives no hint",
+    ),
+    pytest.param(
+        _found(_item(music={"playUrl": AUDIO_MP4})),
+        True,
+        True,
+        _audio(AUDIO_MP4, original=True),
+        id="7 mime_type=audio_mp4 gives no hint",
+    ),
+    pytest.param(
+        _found(_item(video={"playAddr": PLAY_MP3})),
+        True,
+        False,
+        _audio(PLAY_MP3, best="mp3"),
+        id="7 the marker in playAddr counts too",
+    ),
+    # earlier checks still come first in audio mode
+    pytest.param(
+        _found(_item(isContentClassified=True, music={"playUrl": MUSIC})),
+        True,
+        True,
+        _AGE,
+        id="age check still wins in audio mode",
+    ),
+    pytest.param(
+        _found(_item(author=None, music={"playUrl": MUSIC})),
+        True,
+        True,
+        _EMPTY,
+        id="author check still wins in audio mode",
+    ),
+]
+
+
+@pytest.mark.parametrize(("page", "audio", "full_audio", "expected"), AUDIO_CASES)
+def test_audio(
+    page: str, audio: bool, full_audio: bool, expected: ExtractResult | ExtractError
+) -> None:
+    assert _run(_text(page), audio=audio, full_audio=full_audio) == expected
+
+
+def test_audio_result_keeps_the_cookie_header() -> None:
+    # cobalt returns headers: { cookie } with the audio too (line 166).
+    def answer(request: httpx.Request) -> httpx.Response:
+        page = _found(_item(music={"playUrl": MUSIC}))
+        return httpx.Response(
+            200, headers=[("set-cookie", "tt_chain_token=abc; Path=/")], text=page
+        )
+
+    assert _run(answer, audio=True, full_audio=True) == dataclasses.replace(
+        _audio(MUSIC, original=True, best="mp3"),
+        headers={"cookie": "tt_chain_token=abc"},
+    )
 
 
 # --- Cookies (3c) ----------------------------------------------------------------

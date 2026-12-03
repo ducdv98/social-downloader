@@ -66,7 +66,9 @@ def test_extract_result_headers_are_not_shared() -> None:
 # (instance, field to overwrite). Every domain model must be immutable.
 FROZEN_CASES = [
     pytest.param(
-        ExtractOptions(quality="720", is_audio_only=False), "quality", id="options"
+        ExtractOptions(quality="720", is_audio_only=False, full_audio=False),
+        "quality",
+        id="options",
     ),
     pytest.param(FileMetadata(title="t"), "title", id="metadata"),
     pytest.param(
@@ -123,7 +125,7 @@ def run(
 PROTOCOL_CASES = [
     pytest.param(
         {"id": "abc"},
-        ExtractOptions(quality="720", is_audio_only=False),
+        ExtractOptions(quality="720", is_audio_only=False, full_audio=False),
         ExtractResult(
             url="https://cdn.example/abc.mp4",
             filename="fake_abc_720.mp4",
@@ -133,7 +135,7 @@ PROTOCOL_CASES = [
     ),
     pytest.param(
         {"id": "abc"},
-        ExtractOptions(quality="1080", is_audio_only=True),
+        ExtractOptions(quality="1080", is_audio_only=True, full_audio=False),
         ExtractResult(
             url="https://cdn.example/abc.mp4",
             filename="fake_abc_audio.mp4",
@@ -143,7 +145,7 @@ PROTOCOL_CASES = [
     ),
     pytest.param(
         {},
-        ExtractOptions(quality="720", is_audio_only=False),
+        ExtractOptions(quality="720", is_audio_only=False, full_audio=False),
         ExtractError(ErrorCode.FETCH_EMPTY),
         id="error is returned, not raised",
     ),

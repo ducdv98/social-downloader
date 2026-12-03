@@ -10,6 +10,7 @@ from social_downloader.domain.options import OutputAudioFormat, VideoQuality
 class ExtractOptions:
     quality: VideoQuality
     is_audio_only: bool
+    full_audio: bool
 
 
 @dataclass(frozen=True)

@@ -66,6 +66,7 @@ def get_resolver(
         extract_options = ExtractOptions(
             quality=request.video_quality,
             is_audio_only=request.download_mode == "audio",
+            full_audio=request.tiktok_full_audio,
         )
 
         result = await resolve(extracted, extract_options, extractors)

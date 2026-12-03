@@ -117,7 +117,9 @@ def _run(
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             extractor = StreamableExtractor(client)
-            options = ExtractOptions(quality=quality, is_audio_only=audio)
+            options = ExtractOptions(
+                quality=quality, is_audio_only=audio, full_audio=False
+            )
             return await extractor.extract({"id": video_id}, options)
 
     return asyncio.run(scenario())
