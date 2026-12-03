@@ -1,14 +1,19 @@
+from typing import Final
+
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, ExtractResult
+from social_downloader.domain.url import extract, normalize_url
 from social_downloader.infra.http import GENERIC_USER_AGENT
 
 PAGE_URL = "https://www.tiktok.com/@i/video/{post_id}"
+SHORT_URL = "https://vt.tiktok.com/{short_link}"
 
 _DATA_START = '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
 _DATA_END = "</script>"
+_SHORT_LINK_USER_AGENT: Final = GENERIC_USER_AGENT.partition(" Chrome/1")[0]
 
 
 class _Author(BaseModel):
@@ -58,16 +63,58 @@ def _embedded_json(html: str) -> str | None:
     return data.strip()
 
 
+def _cookies_header(cookies: httpx.Cookies) -> dict[str, str]:
+    joined = "; ".join(f"{cookie.name}={cookie.value or ''}" for cookie in cookies.jar)
+    if joined == "":
+        return {}
+    return {"cookie": joined}
+
+
+def _post_id_from_location(location: str) -> str | None:
+    found = extract(normalize_url(location))
+    if isinstance(found, ExtractError):
+        return None
+
+    if found.service != "tiktok":
+        return None
+    return found.params.get("postId")
+
+
 class TikTokExtractor:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self.client = client
+
+    async def _short_link_post_id(self, short_link: str) -> str | ExtractError:
+        try:
+            response = await self.client.get(
+                SHORT_URL.format(short_link=short_link),
+                headers={"user-agent": _SHORT_LINK_USER_AGENT},
+                follow_redirects=False,
+            )
+        except httpx.HTTPError:
+            return ExtractError(ErrorCode.FETCH_FAIL)
+
+        location: str | None = response.headers.get("location")
+        if not location:
+            return ExtractError(ErrorCode.FETCH_SHORT_LINK)
+        post_id = _post_id_from_location(response.headers.get("location"))
+        if not post_id:
+            return ExtractError(ErrorCode.FETCH_SHORT_LINK)
+        return post_id
 
     async def extract(
         self, params: dict[str, str], options: ExtractOptions
     ) -> ExtractResult | ExtractError:
         post_id = params.get("postId")
         if not post_id:
-            return ExtractError(ErrorCode.FETCH_SHORT_LINK)
+            short_link = params.get("shortLink")
+            if not short_link:
+                return ExtractError(ErrorCode.FETCH_SHORT_LINK)
+            resolved = await self._short_link_post_id(short_link)
+            if isinstance(resolved, ExtractError):
+                return resolved
+
+            post_id = resolved
 
         try:
             response = await self.client.get(
@@ -76,6 +123,8 @@ class TikTokExtractor:
             )
         except httpx.HTTPError:
             return ExtractError(ErrorCode.FETCH_FAIL)
+
+        headers = _cookies_header(response.cookies)
 
         raw = _embedded_json(response.text)
         if not raw:
@@ -111,4 +160,5 @@ class TikTokExtractor:
             filename=f"{base}.mp4",
             audio_filename=f"{base}_audio",
             needs_proxy=True,
+            headers=headers,
         )

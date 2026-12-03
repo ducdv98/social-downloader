@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -31,6 +32,7 @@ class ExtractResult:
     needs_proxy: bool = False
     needs_remux: bool = False
     best_audio: OutputAudioFormat | None = None
+    headers: Mapping[str, str] = field(default_factory=dict)
 
 
 class Extractor(Protocol):

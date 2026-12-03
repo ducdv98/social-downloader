@@ -1,3 +1,4 @@
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Final
 
 import httpx
@@ -10,4 +11,5 @@ GENERIC_USER_AGENT: Final = (
 
 
 def create_http_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=HTTP_TIMEOUT)
+    cookies_jar = CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
+    return httpx.AsyncClient(timeout=HTTP_TIMEOUT, cookies=cookies_jar)

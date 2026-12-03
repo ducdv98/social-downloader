@@ -1,10 +1,14 @@
-"""extractors/tiktok.py with hand-made pages (step 3b: the video result).
+"""extractors/tiktok.py with hand-made pages.
 
-cobalt: api/src/processing/services/tiktok.js, lines 33-73 and 88-123.
+3b: the video result, 3c: cookies, 3d: short links.
+
+cobalt: api/src/processing/services/tiktok.js, lines 9-73 and 88-123;
+api/src/processing/cookie/manager.js, lines 145-156 (updateCookie).
 The recorded pages are in test_tiktok_recorded.py.
 """
 
 import asyncio
+import dataclasses
 import json
 from collections.abc import Callable
 from typing import Any
@@ -14,7 +18,7 @@ import pytest
 
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor, ExtractResult
-from social_downloader.extractors.tiktok import PAGE_URL, TikTokExtractor
+from social_downloader.extractors.tiktok import PAGE_URL, SHORT_URL, TikTokExtractor
 from social_downloader.infra.http import GENERIC_USER_AGENT
 
 type Handler = Callable[[httpx.Request], httpx.Response]
@@ -89,10 +93,13 @@ def _run(
     handler: Handler,
     params: dict[str, str] | None = None,
     audio: bool = False,
+    follow_redirects: bool = False,
 ) -> ExtractResult | ExtractError:
     async def scenario() -> ExtractResult | ExtractError:
         transport = httpx.MockTransport(handler)
-        async with httpx.AsyncClient(transport=transport) as client:
+        async with httpx.AsyncClient(
+            transport=transport, follow_redirects=follow_redirects
+        ) as client:
             options = ExtractOptions(quality="1080", is_audio_only=audio)
             return await TikTokExtractor(client).extract(
                 {"postId": POST_ID} if params is None else params, options
@@ -170,12 +177,15 @@ def test_satisfies_extractor_protocol() -> None:
 # --- No postId (step 1) ----------------------------------------------------------
 #
 # cobalt line 33: `if (!postId) return { error: "fetch.short_link" }`.
-# Step 3d puts the short-link hop in front of this check; the check itself stays.
+# With neither a postId nor a shortLink there is nothing to look up, so no
+# request at all (cobalt would fetch vt.tiktok.com/undefined). Short links that
+# do make a request are in the "Short links (3d)" section.
 
 NO_POST_ID_CASES = [
-    pytest.param({"shortLink": "ZSabc123"}, id="short link (until 3d)"),
     pytest.param({}, id="no params"),
     pytest.param({"postId": ""}, id="empty postId is falsy, like JS"),
+    pytest.param({"shortLink": ""}, id="empty shortLink is falsy too"),
+    pytest.param({"postId": "", "shortLink": ""}, id="both empty"),
 ]
 
 
@@ -364,3 +374,239 @@ FAILURE_CASES = [
 @pytest.mark.parametrize(("handler", "expected"), FAILURE_CASES)
 def test_failures(handler: Handler, expected: ExtractError) -> None:
     assert _run(handler) == expected
+
+
+# --- Cookies (3c) ----------------------------------------------------------------
+#
+# cobalt reads the page's Set-Cookie headers (updateCookie) and returns them as
+# headers: { cookie }, because the CDN URL's tk=tt_chain_token refers to one of
+# them. Every cookie here uses Path=/ and no Domain, so the jar keeps them in
+# header order and the exact strings below stay stable.
+
+_EXPIRED = "Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+
+
+def _with_cookies(*set_cookies: str) -> Handler:
+    headers = [("set-cookie", value) for value in set_cookies]
+    return lambda request: httpx.Response(200, headers=headers, text=_found(_item()))
+
+
+# (Set-Cookie header values, expected result.headers)
+COOKIE_CASES = [
+    pytest.param(
+        ("tt_chain_token=abc; Path=/", "ttwid=1%7Cq; Path=/"),
+        {"cookie": "tt_chain_token=abc; ttwid=1%7Cq"},
+        id="two cookies joined like Cookie.toString",
+    ),
+    pytest.param(
+        ("ttwid=1%7Cq; Path=/",),
+        {"cookie": "ttwid=1%7Cq"},
+        id="value is not decoded (decodeValues: false)",
+    ),
+    pytest.param(
+        (f"old=x; Path=/; {_EXPIRED}", "tt_chain_token=abc; Path=/"),
+        {"cookie": "tt_chain_token=abc"},
+        id="expired cookie is dropped",
+    ),
+    pytest.param(
+        (f"old=x; Path=/; {_EXPIRED}",),
+        {},
+        id="only expired cookies gives no header",
+    ),
+    pytest.param(
+        (),
+        {},
+        id="no Set-Cookie gives no header (deviation: cobalt sends cookie: '')",
+    ),
+]
+
+
+@pytest.mark.parametrize(("set_cookies", "expected"), COOKIE_CASES)
+def test_cookie_headers(set_cookies: tuple[str, ...], expected: dict[str, str]) -> None:
+    # The whole result, not only .headers: the cookies must change nothing else.
+    assert _run(_with_cookies(*set_cookies)) == dataclasses.replace(
+        RESULT, headers=expected
+    )
+
+
+# --- Short links (3d) ------------------------------------------------------------
+#
+# cobalt lines 9-33: without a postId, GET vt.tiktok.com/<shortLink> without
+# following the redirect, take the URL it points to, run it through the URL
+# matcher, and keep its postId. We read the Location header, not the HTML body.
+# The redirect target is only parsed, never requested.
+
+SHORT_LINK = "ZSabc123"
+SHORT = f"https://vt.tiktok.com/{SHORT_LINK}"
+# GENERIC_USER_AGENT cut before " Chrome/1" (cobalt line 18)
+TRUNCATED_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)"
+)
+# A long link to the same post. Its path differs from PAGE (/@i/video/...), so
+# the fake site can tell "followed the redirect" apart from "built PAGE_URL".
+LONG = f"https://www.tiktok.com/@fatfatmillycat/video/{POST_ID}"
+
+
+def _redirect(location: str, status: int = 302) -> Handler:
+    # The body mirrors the real answer, but the extractor must use the header.
+    return lambda request: httpx.Response(
+        status, headers={"location": location}, text=f'<a href="{location}">Found</a>.'
+    )
+
+
+def _short_link_site(short_answer: Handler, seen: list[httpx.Request]) -> Handler:
+    """vt.tiktok.com answers with `short_answer`, PAGE with the video page.
+
+    Any other URL (the redirect target, for example) gets a 404, so requesting
+    it makes the test fail.
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.host == "vt.tiktok.com":
+            return short_answer(request)
+        if str(request.url) == PAGE:
+            return httpx.Response(200, text=_found(_item()))
+        return httpx.Response(404)
+
+    return handler
+
+
+def _run_short(
+    short_answer: Handler, follow_redirects: bool = False
+) -> tuple[ExtractResult | ExtractError, list[str]]:
+    """Extract {"shortLink": SHORT_LINK}; return the result and the requested URLs."""
+    seen: list[httpx.Request] = []
+    result = _run(
+        _short_link_site(short_answer, seen),
+        params={"shortLink": SHORT_LINK},
+        follow_redirects=follow_redirects,
+    )
+    return result, [str(request.url) for request in seen]
+
+
+_SHORT_LINK_ERROR = ExtractError(ErrorCode.FETCH_SHORT_LINK)
+
+
+def test_short_url_constant() -> None:
+    # no trailing slash, like cobalt's `${shortDomain}${obj.shortLink}`
+    assert SHORT_URL.format(short_link=SHORT_LINK) == SHORT
+
+
+def test_short_link_hop_then_page() -> None:
+    seen: list[httpx.Request] = []
+    result = _run(
+        _short_link_site(_redirect(f"{LONG}?_r=1"), seen),
+        params={"shortLink": SHORT_LINK},
+    )
+    assert result == RESULT
+    assert [(r.method, str(r.url)) for r in seen] == [("GET", SHORT), ("GET", PAGE)]
+    # the short-link hop sends the cut user agent, the page the full one
+    assert seen[0].headers["user-agent"] == TRUNCATED_USER_AGENT
+    assert seen[1].headers["user-agent"] == GENERIC_USER_AGENT
+
+
+def test_truncated_user_agent_is_a_prefix_of_the_generic_one() -> None:
+    # derived from GENERIC_USER_AGENT, so the two cannot drift apart
+    assert GENERIC_USER_AGENT.startswith(TRUNCATED_USER_AGENT + " Chrome/1")
+
+
+def test_post_id_skips_the_short_link_hop() -> None:
+    seen: list[httpx.Request] = []
+    params = {"postId": POST_ID, "shortLink": SHORT_LINK}
+    assert _run(_short_link_site(_redirect(LONG), seen), params=params) == RESULT
+    assert [str(r.url) for r in seen] == [PAGE]
+
+
+def test_redirect_is_not_followed_even_if_the_client_would() -> None:
+    # follow_redirects=False must be passed per request: a client built with
+    # follow_redirects=True would otherwise request LONG and get the fake 404.
+    result, urls = _run_short(_redirect(LONG), follow_redirects=True)
+    assert result == RESULT
+    assert urls == [SHORT, PAGE]
+
+
+def test_short_link_cookies_are_not_kept() -> None:
+    # cobalt only updates the cookie from the page response (line 43)
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            302, headers=[("location", LONG), ("set-cookie", "short=1; Path=/")]
+        )
+
+    result, _ = _run_short(answer)
+    assert result == RESULT  # RESULT has headers == {}
+
+
+# (status, Location) that lead to POST_ID, so the page is fetched
+FOUND_CASES = [
+    pytest.param(302, f"{LONG}?_r=1&_t=abc", id="video link, query stripped"),
+    pytest.param(
+        302, f"https://www.tiktok.com/@u/photo/{POST_ID}?_r=1", id="photo link"
+    ),
+    pytest.param(302, f"https://m.tiktok.com/v/{POST_ID}.html", id="v/:postId.html"),
+    pytest.param(
+        302, f"http://www.tiktok.com/@u/video/{POST_ID}", id="http (deviation)"
+    ),
+    pytest.param(301, LONG, id="301"),
+    pytest.param(307, LONG, id="307"),
+    pytest.param(200, LONG, id="200 with Location: the status is not checked"),
+]
+
+
+@pytest.mark.parametrize(("status", "location"), FOUND_CASES)
+def test_location_with_post_id(status: int, location: str) -> None:
+    result, urls = _run_short(_redirect(location, status))
+    assert result == RESULT
+    assert urls == [SHORT, PAGE]
+
+
+# Location values that give no TikTok postId: fetch.short_link, one request
+NOT_FOUND_CASES = [
+    pytest.param("https://www.tiktok.com/?_r=1", id="home page (real dead link)"),
+    pytest.param("https://vt.tiktok.com/ZSxyz/", id="another short link"),
+    pytest.param("https://www.tiktok.com/@fatfatmillycat", id="profile page"),
+    pytest.param("https://www.youtube.com/watch?v=dQw4w9WgXcQ", id="other service"),
+    pytest.param(f"/@u/video/{POST_ID}", id="relative URL"),
+    pytest.param("not a url", id="garbage"),
+    pytest.param("", id="empty Location"),
+    pytest.param(
+        f"https://www.tiktok.com/@u/video/{'1' * 22}", id="postId over 21 (tester)"
+    ),
+]
+
+
+@pytest.mark.parametrize("location", NOT_FOUND_CASES)
+def test_location_without_post_id(location: str) -> None:
+    result, urls = _run_short(_redirect(location))
+    assert result == _SHORT_LINK_ERROR
+    assert urls == [SHORT]
+
+
+# answers without a Location header: fetch.short_link, one request
+NO_LOCATION_CASES = [
+    pytest.param(_text("<html>hi</html>"), id="200 page"),
+    pytest.param(_text(""), id="200 empty body (cobalt: fetch.fail)"),
+    pytest.param(_text("not found", status=404), id="404"),
+    pytest.param(
+        _text('<a href="https://www.tiktok.com/@u/video/1">Found</a>.', status=302),
+        id="body has a link but no header: the body is ignored",
+    ),
+]
+
+
+@pytest.mark.parametrize("answer", NO_LOCATION_CASES)
+def test_no_location_header(answer: Handler) -> None:
+    result, urls = _run_short(answer)
+    assert result == _SHORT_LINK_ERROR
+    assert urls == [SHORT]
+
+
+@pytest.mark.parametrize(
+    "error", [httpx.ConnectError, httpx.ReadTimeout], ids=["connect", "timeout"]
+)
+def test_short_link_network_error_is_fetch_fail(
+    error: type[httpx.TransportError],
+) -> None:
+    result, urls = _run_short(_raise(error))
+    assert result == _FAIL
+    assert urls == [SHORT]
