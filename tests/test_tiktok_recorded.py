@@ -53,12 +53,16 @@ def _item(name: str) -> dict[str, Any]:
     return item
 
 
-def _run(post_id: str, html: str, audio: bool = False) -> ExtractResult | ExtractError:
+def _run(
+    post_id: str, html: str, audio: bool = False, full_audio: bool = False
+) -> ExtractResult | ExtractError:
     """Run the real extractor and client, with respx answering for TikTok."""
 
     async def scenario() -> ExtractResult | ExtractError:
         async with create_http_client() as client:
-            options = ExtractOptions(quality="1080", is_audio_only=audio)
+            options = ExtractOptions(
+                quality="1080", is_audio_only=audio, full_audio=full_audio
+            )
             return await TikTokExtractor(client).extract({"postId": post_id}, options)
 
     page = f"https://www.tiktok.com/@i/video/{post_id}"
@@ -150,12 +154,53 @@ def test_recorded_errors(post_id: str, fixture: str, expected: ExtractError) -> 
     assert _run(post_id, _html(fixture)) == expected
 
 
+# --- Audio (3e-1) ------------------------------------------------------------------
+
+
+def test_recordings_have_no_music_url() -> None:
+    # An anonymous visitor gets "music": {"playUrl": ""} on both pages, so the
+    # original-sound path has nothing to download today.
+    assert _item("video")["music"]["playUrl"] == ""
+    assert _item("photo")["music"]["playUrl"] == ""
+
+
+def test_recorded_video_audio_uses_play_addr() -> None:
+    play = _item("video")["video"]["playAddr"]
+    assert "mime_type=video_mp4" in play  # so no mp3 hint: the plan copies to m4a
+    assert _run(VIDEO_ID, _html("video"), audio=True) == ExtractResult(
+        url=play,
+        filename=f"tiktok_fatfatmillycat_{VIDEO_ID}.mp4",
+        audio_filename=f"tiktok_fatfatmillycat_{VIDEO_ID}_audio",
+        is_audio_only=True,
+    )
+
+
+# (post id, fixture, full_audio)
+RECORDED_AUDIO_EMPTY_CASES = [
+    pytest.param(VIDEO_ID, "video", True, id="video, full_audio, empty music"),
+    pytest.param(PHOTO_ID, "photo", False, id="photo, no playAddr, empty music"),
+]
+
+
+@pytest.mark.parametrize(
+    ("post_id", "fixture", "full_audio"), RECORDED_AUDIO_EMPTY_CASES
+)
+def test_recorded_audio_without_a_url(
+    post_id: str, fixture: str, full_audio: bool
+) -> None:
+    # Deviation: cobalt would return urls "" here; we return fetch.empty.
+    result = _run(post_id, _html(fixture), audio=True, full_audio=full_audio)
+    assert result == ExtractError(ErrorCode.FETCH_EMPTY)
+
+
 def test_unmocked_request_never_reaches_the_internet() -> None:
     # Only the video page has a route. Asking for another id must fail loudly
     # inside the test, not quietly call the real site.
     async def scenario() -> ExtractResult | ExtractError:
         async with create_http_client() as client:
-            options = ExtractOptions(quality="1080", is_audio_only=False)
+            options = ExtractOptions(
+                quality="1080", is_audio_only=False, full_audio=False
+            )
             return await TikTokExtractor(client).extract({"postId": "1"}, options)
 
     with respx.mock(assert_all_called=False) as router:

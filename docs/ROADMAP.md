@@ -65,7 +65,7 @@ Take one step per session. Tick boxes as you go.
 
 - [x] Extractor registry (service key → extractor)
 - [x] `decide(result, options) -> Plan`, pure, with a matrix of tests
-- [ ] TikTok extractor (page-embedded JSON): 3a service config, 3b video result, 3c cookies/headers and 3d short links done; 3e audio/h265/subtitles to go (photo posts wait for the picker)
+- [ ] TikTok extractor (page-embedded JSON): 3a service config, 3b video result, 3c cookies/headers, 3d short links and 3e-1 audio done; 3e-2 h265 and 3e-3 subtitles to go (photo posts wait for the picker; their audio already works)
 - [ ] Twitter extractor (guest token + GraphQL + fallback)
 - [ ] Picker responses (multiple media items)
 - [ ] Filename builder

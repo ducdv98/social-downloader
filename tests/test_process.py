@@ -165,3 +165,40 @@ def test_url_errors_still_win_over_tunnel_check(client: TestClient) -> None:
             client, url="https://streamable.com/abcdefg", downloadMode="audio"
         )
     assert response.json() == _error("link.unsupported", {"service": "streamable"})
+
+
+# --- TikTok: tiktokFullAudio reaches the extractor (3e-1) ---------------------------
+
+TIKTOK_ID = "7195741644585454894"
+TIKTOK_LINK = f"https://www.tiktok.com/@fatfatmillycat/video/{TIKTOK_ID}"
+TIKTOK_PAGE = f"https://www.tiktok.com/@i/video/{TIKTOK_ID}"
+# The real page has a playAddr but "music": {"playUrl": ""}, so only the
+# extractor's choice of source changes the answer.
+TIKTOK_HTML = (Path(__file__).parent / "fixtures" / "tiktok" / "video.html").read_text(
+    encoding="utf-8"
+)
+
+# (request options, expected error code)
+FULL_AUDIO_CASES = [
+    pytest.param(
+        {"downloadMode": "audio"},
+        "service.tunnel_unsupported",
+        id="playAddr audio needs a tunnel",
+    ),
+    pytest.param(
+        {"downloadMode": "audio", "tiktokFullAudio": True},
+        "fetch.empty",
+        id="tiktokFullAudio picks the empty music url",
+    ),
+]
+
+
+@pytest.mark.parametrize(("options", "code"), FULL_AUDIO_CASES)
+def test_tiktok_full_audio_reaches_the_extractor(
+    client: TestClient, options: dict[str, object], code: str
+) -> None:
+    with respx.mock(assert_all_called=True) as router:
+        router.get(TIKTOK_PAGE).mock(return_value=httpx.Response(200, text=TIKTOK_HTML))
+        response = _post(client, url=TIKTOK_LINK, **options)
+    assert response.status_code == 400
+    assert response.json() == _error(code)

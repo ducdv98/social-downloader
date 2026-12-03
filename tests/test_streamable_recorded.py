@@ -43,7 +43,9 @@ def _run(
 
     async def scenario() -> ExtractResult | ExtractError:
         async with create_http_client() as client:
-            options = ExtractOptions(quality=quality, is_audio_only=audio)
+            options = ExtractOptions(
+                quality=quality, is_audio_only=audio, full_audio=False
+            )
             return await StreamableExtractor(client).extract({"id": video_id}, options)
 
     api = f"https://api.streamable.com/videos/{video_id}"
@@ -115,7 +117,9 @@ def test_unmocked_request_never_reaches_the_internet() -> None:
     # test, not quietly call the real API.
     async def scenario() -> ExtractResult | ExtractError:
         async with create_http_client() as client:
-            options = ExtractOptions(quality="1080", is_audio_only=False)
+            options = ExtractOptions(
+                quality="1080", is_audio_only=False, full_audio=False
+            )
             return await StreamableExtractor(client).extract({"id": "abc123"}, options)
 
     with respx.mock(assert_all_called=False) as router:
