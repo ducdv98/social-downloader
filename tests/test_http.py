@@ -1,8 +1,10 @@
 import asyncio
+from dataclasses import dataclass
 from typing import Annotated
 
 import httpx
 import pytest
+import respx
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
@@ -44,6 +46,64 @@ def test_async_with_closes_the_client() -> None:
         return client
 
     assert asyncio.run(scenario()).is_closed
+
+
+# --- create_http_client never stores cookies --------------------------------------
+#
+# One client serves every user. httpx's default jar remembers Set-Cookie and
+# sends it on later requests to the same host, so user A's TikTok cookies would
+# reach user B's request. cobalt avoids this with new Cookie({}) per request.
+# Our client refuses to store any cookie; extractors pass them explicitly.
+
+_COOKIE_URL = "https://www.tiktok.com/@i/video/1"
+
+
+@dataclass(frozen=True)
+class _CookieRun:
+    response_cookies: dict[str, str]  # what the first response parsed
+    stored: dict[str, str]  # what the client kept afterwards
+    second: httpx.Request  # the next request to the same host
+
+
+def _two_requests(second_headers: dict[str, str] | None = None) -> _CookieRun:
+    with respx.mock(assert_all_called=True) as router:
+        route = router.get(_COOKIE_URL).respond(
+            200, headers=[("set-cookie", "tt_chain_token=abc; Path=/")]
+        )
+
+        async def scenario() -> tuple[dict[str, str], dict[str, str]]:
+            async with create_http_client() as client:
+                first = await client.get(_COOKIE_URL)
+                await client.get(_COOKIE_URL, headers=second_headers)
+                return dict(first.cookies), dict(client.cookies)
+
+        response_cookies, stored = asyncio.run(scenario())
+
+    return _CookieRun(response_cookies, stored, route.calls[1].request)
+
+
+def test_response_cookies_are_still_parsed() -> None:
+    # The extractor reads response.cookies, so refusing to store must not stop
+    # httpx from parsing them.
+    assert _two_requests().response_cookies == {"tt_chain_token": "abc"}
+
+
+def test_client_does_not_keep_cookies() -> None:
+    assert _two_requests().stored == {}
+
+
+def test_client_does_not_send_earlier_cookies() -> None:
+    assert "cookie" not in _two_requests().second.headers
+
+
+def test_explicit_cookie_header_is_still_sent() -> None:
+    run = _two_requests(second_headers={"cookie": "a=b"})
+    assert run.second.headers["cookie"] == "a=b"
+
+
+def test_each_client_gets_its_own_jar() -> None:
+    # Built inside the factory, not a module constant shared by every client.
+    assert create_http_client().cookies.jar is not create_http_client().cookies.jar
 
 
 # --- lifespan on the real app -----------------------------------------------------

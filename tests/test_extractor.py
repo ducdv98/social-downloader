@@ -50,6 +50,19 @@ def test_extract_result_metadata_is_not_shared() -> None:
     assert a.metadata is not b.metadata
 
 
+def test_extract_result_headers_default_to_empty() -> None:
+    # Most services need no extra headers to download the media.
+    result = ExtractResult(url="u", filename="f.mp4", audio_filename="f_audio")
+    assert result.headers == {}
+
+
+def test_extract_result_headers_are_not_shared() -> None:
+    # default_factory=dict: each result gets its own empty dict.
+    a = ExtractResult(url="u", filename="f.mp4", audio_filename="f_audio")
+    b = ExtractResult(url="u", filename="f.mp4", audio_filename="f_audio")
+    assert a.headers is not b.headers
+
+
 # (instance, field to overwrite). Every domain model must be immutable.
 FROZEN_CASES = [
     pytest.param(
