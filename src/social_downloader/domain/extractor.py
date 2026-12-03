@@ -11,11 +11,14 @@ class ExtractOptions:
     quality: VideoQuality
     is_audio_only: bool
     full_audio: bool
+    allow_h265: bool
+    subtitle_lang: str | None
 
 
 @dataclass(frozen=True)
 class FileMetadata:
     title: str | None = None
+    sublanguage: str | None = None
 
 
 @dataclass(frozen=True)

@@ -67,6 +67,10 @@ def get_resolver(
             quality=request.video_quality,
             is_audio_only=request.download_mode == "audio",
             full_audio=request.tiktok_full_audio,
+            allow_h265=request.allow_h265,
+            subtitle_lang=None
+            if request.subtitle_lang == "none"
+            else request.subtitle_lang,
         )
 
         result = await resolve(extracted, extract_options, extractors)

@@ -4,7 +4,12 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from social_downloader.domain.errors import ErrorCode, ExtractError
-from social_downloader.domain.extractor import ExtractOptions, ExtractResult
+from social_downloader.domain.extractor import (
+    ExtractOptions,
+    ExtractResult,
+    FileMetadata,
+)
+from social_downloader.domain.language import convert_language_code
 from social_downloader.domain.options import OutputAudioFormat
 from social_downloader.domain.url import extract, normalize_url
 from social_downloader.infra.http import GENERIC_USER_AGENT
@@ -23,8 +28,27 @@ class _Author(BaseModel):
     unique_id: str = Field(alias="uniqueId")
 
 
+class _PlayAddrInfo(BaseModel):
+    url_list: list[str] = Field(alias="UrlList", default_factory=list)
+
+
+class _BitrateInfo(BaseModel):
+    codec_type: str = Field(alias="CodecType", default="")
+    play_addr: _PlayAddrInfo = Field(alias="PlayAddr", default_factory=_PlayAddrInfo)
+
+
+class _SubtitleInfo(BaseModel):
+    language_code_name: str = Field(alias="LanguageCodeName", default="")
+    format: str = Field(alias="Format", default="")
+    url: str = Field(alias="Url", default="")
+
+
 class _Video(BaseModel):
     play_addr: str = Field(alias="playAddr", default="")
+    bitrate_info: list[_BitrateInfo] = Field(alias="bitrateInfo", default_factory=list)
+    subtitle_infos: list[_SubtitleInfo] = Field(
+        alias="subtitleInfos", default_factory=list
+    )
 
 
 class _Music(BaseModel):
@@ -86,6 +110,32 @@ def _post_id_from_location(location: str) -> str | None:
     if found.service != "tiktok":
         return None
     return found.params.get("postId")
+
+
+def _subtitle_url(video: _Video, lang_code: str) -> str | None:
+    subtitle = next(
+        (
+            subtitle
+            for subtitle in video.subtitle_infos
+            if subtitle.language_code_name.startswith(lang_code)
+            and subtitle.format == "webvtt"
+        ),
+        None,
+    )
+    if subtitle is None or subtitle.url == "":
+        return None
+    return subtitle.url
+
+
+def _h265_url(video: _Video) -> str | None:
+    h265 = next(
+        (bitrate for bitrate in video.bitrate_info if "h265" in bitrate.codec_type),
+        None,
+    )
+    if h265 is None or len(h265.play_addr.url_list) == 0:
+        return None
+
+    return h265.play_addr.url_list[0]
 
 
 class TikTokExtractor:
@@ -161,20 +211,36 @@ class TikTokExtractor:
 
         base = f"tiktok_{item.author.unique_id}_{post_id}"
 
+        play_addr = item.video.play_addr
+        if options.allow_h265:
+            play_addr = _h265_url(item.video) or play_addr
+
         if not options.is_audio_only:
             if item.image_post is not None:
                 return ExtractError(ErrorCode.FETCH_EMPTY)  # temporary
-            if item.video.play_addr == "":
+            if play_addr == "":
                 return ExtractError(ErrorCode.FETCH_EMPTY)
+
+            subtitles_url = None
+            metadata = FileMetadata()
+            if options.subtitle_lang is not None:
+                lang_code = convert_language_code(options.subtitle_lang)
+                if lang_code is not None:
+                    subtitles_url = _subtitle_url(item.video, lang_code)
+                    if subtitles_url is not None:
+                        metadata = FileMetadata(sublanguage=lang_code)
+
             return ExtractResult(
-                url=item.video.play_addr,
+                url=play_addr,
                 filename=f"{base}.mp4",
                 audio_filename=f"{base}_audio",
                 needs_proxy=True,
                 headers=headers,
+                subtitles_url=subtitles_url,
+                metadata=metadata,
             )
 
-        audio_url = item.video.play_addr
+        audio_url = play_addr
         audio_filename = f"{base}_audio"
 
         if options.full_audio or audio_url == "":
