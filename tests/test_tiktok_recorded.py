@@ -54,14 +54,23 @@ def _item(name: str) -> dict[str, Any]:
 
 
 def _run(
-    post_id: str, html: str, audio: bool = False, full_audio: bool = False
+    post_id: str,
+    html: str,
+    audio: bool = False,
+    full_audio: bool = False,
+    h265: bool = False,
+    subtitle_lang: str | None = None,
 ) -> ExtractResult | ExtractError:
     """Run the real extractor and client, with respx answering for TikTok."""
 
     async def scenario() -> ExtractResult | ExtractError:
         async with create_http_client() as client:
             options = ExtractOptions(
-                quality="1080", is_audio_only=audio, full_audio=full_audio
+                quality="1080",
+                is_audio_only=audio,
+                full_audio=full_audio,
+                allow_h265=h265,
+                subtitle_lang=subtitle_lang,
             )
             return await TikTokExtractor(client).extract({"postId": post_id}, options)
 
@@ -193,13 +202,83 @@ def test_recorded_audio_without_a_url(
     assert result == ExtractError(ErrorCode.FETCH_EMPTY)
 
 
+# --- h265 (3e-2) ------------------------------------------------------------------
+
+
+def _first_h265_url(name: str) -> str:
+    entries: list[dict[str, Any]] = _item(name)["video"]["bitrateInfo"]
+    first = next(e for e in entries if "h265" in e["CodecType"])
+    url: str = first["PlayAddr"]["UrlList"][0]
+    return url
+
+
+def test_video_recording_has_a_better_h265_file() -> None:
+    # Why the option exists: playAddr is H.264 at 540p, while the first h265
+    # entry is 1080p. An h264 entry comes first, so "take entry 0" would be wrong.
+    video = _item("video")["video"]
+    assert video["codecType"] == "h264"
+    assert video["definition"] == "540p"
+    entries = video["bitrateInfo"]
+    assert entries[0]["CodecType"] == "h264"
+    assert entries[1]["CodecType"] == "h265_hvc1"
+    assert "1080" in entries[1]["GearName"]
+    assert _first_h265_url("video") != video["playAddr"]
+
+
+def test_photo_recording_has_no_bitrate_info() -> None:
+    # So allow_h265 can't change a photo post's audio: it stays music / fetch.empty.
+    assert "bitrateInfo" not in _item("photo")["video"]
+
+
+def test_recorded_video_h265() -> None:
+    assert _run(VIDEO_ID, _html("video"), h265=True) == ExtractResult(
+        url=_first_h265_url("video"),
+        filename=f"tiktok_fatfatmillycat_{VIDEO_ID}.mp4",
+        audio_filename=f"tiktok_fatfatmillycat_{VIDEO_ID}_audio",
+        needs_proxy=True,
+    )
+
+
+def test_recorded_video_h265_audio() -> None:
+    assert _run(VIDEO_ID, _html("video"), audio=True, h265=True) == ExtractResult(
+        url=_first_h265_url("video"),
+        filename=f"tiktok_fatfatmillycat_{VIDEO_ID}.mp4",
+        audio_filename=f"tiktok_fatfatmillycat_{VIDEO_ID}_audio",
+        is_audio_only=True,
+    )
+
+
+# --- Subtitles (3e-3) -------------------------------------------------------------
+
+
+def test_video_recording_has_no_subtitles() -> None:
+    # An anonymous visitor got no captions for this video (noCaptionReason 3),
+    # so the subtitle path is only covered by the hand-made pages.
+    video = _item("video")["video"]
+    assert video["subtitleInfos"] == []
+    assert video["claInfo"]["captionInfos"] == []
+
+
+def test_recorded_video_asking_for_subtitles_gets_none() -> None:
+    assert _run(VIDEO_ID, _html("video"), subtitle_lang="en") == ExtractResult(
+        url=_item("video")["video"]["playAddr"],
+        filename=f"tiktok_fatfatmillycat_{VIDEO_ID}.mp4",
+        audio_filename=f"tiktok_fatfatmillycat_{VIDEO_ID}_audio",
+        needs_proxy=True,
+    )
+
+
 def test_unmocked_request_never_reaches_the_internet() -> None:
     # Only the video page has a route. Asking for another id must fail loudly
     # inside the test, not quietly call the real site.
     async def scenario() -> ExtractResult | ExtractError:
         async with create_http_client() as client:
             options = ExtractOptions(
-                quality="1080", is_audio_only=False, full_audio=False
+                quality="1080",
+                is_audio_only=False,
+                full_audio=False,
+                allow_h265=False,
+                subtitle_lang=None,
             )
             return await TikTokExtractor(client).extract({"postId": "1"}, options)
 

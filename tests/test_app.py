@@ -1,3 +1,4 @@
+import asyncio
 import time
 from collections.abc import Callable, Iterator
 from importlib.metadata import version
@@ -21,7 +22,8 @@ from social_downloader.api.schemas import (
     ResponseModel,
     TunnelResponse,
 )
-from social_downloader.domain.errors import ErrorCode
+from social_downloader.domain.errors import ErrorCode, ExtractError
+from social_downloader.domain.extractor import ExtractOptions, ExtractResult
 from social_downloader.domain.url import Extracted
 
 URL = "https://twitter.com/u/status/1"
@@ -734,3 +736,128 @@ def test_resolver_not_called_when_extract_fails(use_resolver: UseResolver) -> No
     response = client.post("/", content=_body("https://twitter.com/u"), headers=JSON)
     assert response.json() == _error("link.unsupported", {"service": "twitter"})
     assert spy.calls == []
+
+
+# The real resolver turns the request into ExtractOptions. Called directly with
+# a spy registry, because a TikTok answer can't show the difference through
+# POST / yet: with or without allowH265 the video ends at tunnel_unsupported.
+class SpyExtractor:
+    def __init__(self) -> None:
+        self.options: list[ExtractOptions] = []
+
+    async def extract(
+        self, params: dict[str, str], options: ExtractOptions
+    ) -> ExtractResult | ExtractError:
+        self.options.append(options)
+        return ExtractError(ErrorCode.FETCH_EMPTY)
+
+
+# (request fields besides url, expected ExtractOptions)
+EXTRACT_OPTIONS_CASES = [
+    pytest.param(
+        {},
+        ExtractOptions(
+            quality="1080",
+            is_audio_only=False,
+            full_audio=False,
+            allow_h265=False,
+            subtitle_lang=None,
+        ),
+        id="defaults",
+    ),
+    pytest.param(
+        {"allowH265": True},
+        ExtractOptions(
+            quality="1080",
+            is_audio_only=False,
+            full_audio=False,
+            allow_h265=True,
+            subtitle_lang=None,
+        ),
+        id="allowH265",
+    ),
+    pytest.param(
+        {"downloadMode": "audio", "tiktokFullAudio": True, "videoQuality": "720"},
+        ExtractOptions(
+            quality="720",
+            is_audio_only=True,
+            full_audio=True,
+            allow_h265=False,
+            subtitle_lang=None,
+        ),
+        id="audio, full audio, quality",
+    ),
+    pytest.param(
+        {"downloadMode": "mute", "allowH265": True},
+        ExtractOptions(
+            quality="1080",
+            is_audio_only=False,
+            full_audio=False,
+            allow_h265=True,
+            subtitle_lang=None,
+        ),
+        id="mute is not audio-only",
+    ),
+    # match.js lines 76-77: "none" means no subtitles; anything else is passed
+    # on unchanged (the extractor converts it, not the resolver)
+    pytest.param(
+        {"subtitleLang": "en"},
+        ExtractOptions(
+            quality="1080",
+            is_audio_only=False,
+            full_audio=False,
+            allow_h265=False,
+            subtitle_lang="en",
+        ),
+        id="subtitleLang passed on unchanged",
+    ),
+    pytest.param(
+        {"subtitleLang": "en-US"},
+        ExtractOptions(
+            quality="1080",
+            is_audio_only=False,
+            full_audio=False,
+            allow_h265=False,
+            subtitle_lang="en-US",
+        ),
+        id="subtitleLang region kept",
+    ),
+    pytest.param(
+        {"subtitleLang": "none"},
+        ExtractOptions(
+            quality="1080",
+            is_audio_only=False,
+            full_audio=False,
+            allow_h265=False,
+            subtitle_lang=None,
+        ),
+        id="subtitleLang 'none' becomes None",
+    ),
+    pytest.param(
+        {"subtitleLang": "None"},
+        ExtractOptions(
+            quality="1080",
+            is_audio_only=False,
+            full_audio=False,
+            allow_h265=False,
+            subtitle_lang="None",
+        ),
+        id="the 'none' check is case-sensitive, like cobalt's !==",
+    ),
+]
+
+
+@pytest.mark.parametrize(("fields", "expected"), EXTRACT_OPTIONS_CASES)
+def test_resolver_builds_extract_options(
+    fields: dict[str, object], expected: ExtractOptions
+) -> None:
+    spy = SpyExtractor()
+    resolver = get_resolver({"tiktok": spy})
+    request = ApiRequest.model_validate({"url": URL, **fields})
+
+    # asyncio.run wants a coroutine; the Resolver type only promises an Awaitable.
+    async def scenario() -> None:
+        await resolver(request, Extracted("tiktok", {"postId": "1"}))
+
+    asyncio.run(scenario())
+    assert spy.options == [expected]

@@ -118,7 +118,11 @@ def _run(
         async with httpx.AsyncClient(transport=transport) as client:
             extractor = StreamableExtractor(client)
             options = ExtractOptions(
-                quality=quality, is_audio_only=audio, full_audio=False
+                quality=quality,
+                is_audio_only=audio,
+                full_audio=False,
+                allow_h265=False,
+                subtitle_lang=None,
             )
             return await extractor.extract({"id": video_id}, options)
 

@@ -44,7 +44,11 @@ def _run(
     async def scenario() -> ExtractResult | ExtractError:
         async with create_http_client() as client:
             options = ExtractOptions(
-                quality=quality, is_audio_only=audio, full_audio=False
+                quality=quality,
+                is_audio_only=audio,
+                full_audio=False,
+                allow_h265=False,
+                subtitle_lang=None,
             )
             return await StreamableExtractor(client).extract({"id": video_id}, options)
 
@@ -118,7 +122,11 @@ def test_unmocked_request_never_reaches_the_internet() -> None:
     async def scenario() -> ExtractResult | ExtractError:
         async with create_http_client() as client:
             options = ExtractOptions(
-                quality="1080", is_audio_only=False, full_audio=False
+                quality="1080",
+                is_audio_only=False,
+                full_audio=False,
+                allow_h265=False,
+                subtitle_lang=None,
             )
             return await StreamableExtractor(client).extract({"id": "abc123"}, options)
 

@@ -1,6 +1,7 @@
 """extractors/tiktok.py with hand-made pages.
 
-3b: the video result, 3c: cookies, 3d: short links, 3e-1: audio.
+3b: the video result, 3c: cookies, 3d: short links, 3e-1: audio, 3e-2: h265,
+3e-3: subtitles.
 
 cobalt: api/src/processing/services/tiktok.js, lines 9-123 and 162-172;
 api/src/processing/cookie/manager.js, lines 145-156 (updateCookie).
@@ -17,7 +18,12 @@ import httpx
 import pytest
 
 from social_downloader.domain.errors import ErrorCode, ExtractError
-from social_downloader.domain.extractor import ExtractOptions, Extractor, ExtractResult
+from social_downloader.domain.extractor import (
+    ExtractOptions,
+    Extractor,
+    ExtractResult,
+    FileMetadata,
+)
 from social_downloader.domain.options import OutputAudioFormat
 from social_downloader.extractors.tiktok import PAGE_URL, SHORT_URL, TikTokExtractor
 from social_downloader.infra.http import GENERIC_USER_AGENT
@@ -96,6 +102,8 @@ def _run(
     audio: bool = False,
     follow_redirects: bool = False,
     full_audio: bool = False,
+    h265: bool = False,
+    subtitle_lang: str | None = None,
 ) -> ExtractResult | ExtractError:
     async def scenario() -> ExtractResult | ExtractError:
         transport = httpx.MockTransport(handler)
@@ -103,7 +111,11 @@ def _run(
             transport=transport, follow_redirects=follow_redirects
         ) as client:
             options = ExtractOptions(
-                quality="1080", is_audio_only=audio, full_audio=full_audio
+                quality="1080",
+                is_audio_only=audio,
+                full_audio=full_audio,
+                allow_h265=h265,
+                subtitle_lang=subtitle_lang,
             )
             return await TikTokExtractor(client).extract(
                 {"postId": POST_ID} if params is None else params, options
@@ -586,6 +598,332 @@ def test_audio_result_keeps_the_cookie_header() -> None:
     assert _run(answer, audio=True, full_audio=True) == dataclasses.replace(
         _audio(MUSIC, original=True, best="mp3"),
         headers={"cookie": "tt_chain_token=abc"},
+    )
+
+
+# --- h265 (3e-2) ----------------------------------------------------------------
+#
+# cobalt lines 81-86: with allowH265, playAddr becomes the first video.bitrateInfo
+# entry whose CodecType contains "h265", using its PlayAddr.UrlList[0]; when there
+# is none (or the URL is empty), playAddr stays (`h265PlayAddr || playAddr`). This
+# happens before the video / audio split, so both branches use it. Row ids start
+# with the spec's step in _h265_url (1 to 3) or in extract (e1 to e3).
+
+H265 = "https://v16-webapp-prime.tiktok.com/video/tos/h265_1080/?mime_type=video_mp4"
+H265_BACKUP = "https://v19-webapp-prime.tiktok.com/video/tos/h265_1080/?backup=1"
+H265_LOWER = (
+    "https://v16-webapp-prime.tiktok.com/video/tos/h265_720/?mime_type=video_mp4"
+)
+H264_1080 = (
+    "https://v16-webapp-prime.tiktok.com/video/tos/h264_1080/?mime_type=video_mp4"
+)
+
+
+def _rate(codec: str, *urls: str) -> dict[str, Any]:
+    """One bitrateInfo entry, shaped like the real page (other keys trimmed)."""
+    return {"CodecType": codec, "GearName": "gear", "PlayAddr": {"UrlList": list(urls)}}
+
+
+def _video(*entries: dict[str, Any], play: str = PLAY) -> dict[str, Any]:
+    return {"playAddr": play, "bitrateInfo": list(entries)}
+
+
+# The real page's order: an h264 entry first, then h265 ones (video.html).
+_REAL_ORDER = _video(
+    _rate("h264", H264_1080),
+    _rate("h265_hvc1", H265, H265_BACKUP),
+    _rate("h265_hvc1", H265_LOWER),
+)
+
+
+def _video_result(url: str) -> ExtractResult:
+    return dataclasses.replace(RESULT, url=url)
+
+
+# (video, allow_h265, expected)
+H265_VIDEO_CASES = [
+    pytest.param(
+        _REAL_ORDER, False, RESULT, id="e2 option off: playAddr, h265 entry ignored"
+    ),
+    pytest.param(
+        _REAL_ORDER,
+        True,
+        _video_result(H265),
+        id="1 first h265 entry, h264 before it skipped, first URL of its list",
+    ),
+    pytest.param(
+        _video(_rate("h265_hvc1", H265_LOWER), _rate("h265_hvc1", H265)),
+        True,
+        _video_result(H265_LOWER),
+        id="1 first h265 wins: list order, not quality",
+    ),
+    pytest.param(
+        _video(_rate("h265", H265)),
+        True,
+        _video_result(H265),
+        id="1 plain 'h265' matches too (contains, not equals)",
+    ),
+    pytest.param(
+        _video(_rate("H265_HVC1", H265)),
+        True,
+        RESULT,
+        id="1 'contains' is case-sensitive, like JS includes",
+    ),
+    pytest.param(
+        _video(_rate("bytevc1", H265)),
+        True,
+        RESULT,
+        id="1 TikTok's internal HEVC name 'bytevc1' doesn't count",
+    ),
+    pytest.param(
+        _video(_rate("h264", H264_1080)),
+        True,
+        RESULT,
+        id="2 only h264 entries: playAddr",
+    ),
+    pytest.param(_video(), True, RESULT, id="2 empty bitrateInfo: playAddr"),
+    pytest.param(
+        {"playAddr": PLAY}, True, RESULT, id="2 bitrateInfo missing: playAddr"
+    ),
+    pytest.param(
+        _video(_rate("h265_hvc1"), _rate("h265_hvc1", H265)),
+        True,
+        RESULT,
+        id="3 first h265 has an empty UrlList: playAddr, the next one isn't tried",
+    ),
+    pytest.param(
+        _video({"CodecType": "h265_hvc1"}, _rate("h265_hvc1", H265)),
+        True,
+        RESULT,
+        id="3 first h265 has no PlayAddr: playAddr (deviation: cobalt crashes)",
+    ),
+    pytest.param(
+        _video(_rate("h265_hvc1", "")),
+        True,
+        RESULT,
+        id="e2 empty h265 URL falls back (the `or` is cobalt's ||)",
+    ),
+    pytest.param(
+        _video({"PlayAddr": {"UrlList": [H264_1080]}}, _rate("h265_hvc1", H265)),
+        True,
+        _video_result(H265),
+        id="1 entry without CodecType is skipped (deviation: cobalt crashes)",
+    ),
+    pytest.param(
+        _video(_rate("h265_hvc1", H265), play=""),
+        True,
+        _video_result(H265),
+        id="e3 empty playAddr but an h265 URL: the video still works",
+    ),
+    pytest.param(
+        _video(_rate("h264", H264_1080), play=""),
+        True,
+        _EMPTY,
+        id="e3 empty playAddr and no h265 URL: still fetch.empty",
+    ),
+]
+
+
+@pytest.mark.parametrize(("video", "h265", "expected"), H265_VIDEO_CASES)
+def test_h265_video(
+    video: dict[str, Any], h265: bool, expected: ExtractResult | ExtractError
+) -> None:
+    assert _run(_text(_found(_item(video=video))), h265=h265) == expected
+
+
+def test_h265_url_with_escaped_slashes() -> None:
+    # The real page writes every "/" in the JSON as \u002F; the parser decodes it.
+    page = _found(_item(video=_REAL_ORDER), escape_slashes=True)
+    assert _run(_text(page), h265=True) == _video_result(H265)
+
+
+# (item, full_audio, expected); always audio mode with allow_h265
+H265_AUDIO_CASES = [
+    pytest.param(
+        _item(video=_REAL_ORDER),
+        False,
+        _audio(H265),
+        id="e3 audio mode starts from the h265 file too",
+    ),
+    pytest.param(
+        _item(video=_video(_rate("h265_hvc1", H265), play="")),
+        False,
+        _audio(H265),
+        id="e3 empty playAddr but an h265 URL: no switch to music",
+    ),
+    pytest.param(
+        _item(video=_REAL_ORDER, music={"playUrl": MUSIC}),
+        True,
+        _audio(MUSIC, original=True, best="mp3"),
+        id="e3 full_audio still picks music.playUrl",
+    ),
+    pytest.param(
+        _item(video=_video(_rate("h265_hvc1", PLAY_MP3))),
+        False,
+        _audio(PLAY_MP3, best="mp3"),
+        id="e3 the mp3 marker is read from the chosen (h265) URL",
+    ),
+]
+
+
+@pytest.mark.parametrize(("item", "full_audio", "expected"), H265_AUDIO_CASES)
+def test_h265_audio(
+    item: dict[str, Any], full_audio: bool, expected: ExtractResult | ExtractError
+) -> None:
+    result = _run(_text(_found(item)), audio=True, full_audio=full_audio, h265=True)
+    assert result == expected
+
+
+# --- Subtitles (3e-3) -----------------------------------------------------------
+#
+# cobalt lines 102-115: only for a video, convertLanguageCode(subtitleLang), then
+# the first video.subtitleInfos entry whose LanguageCodeName starts with that
+# code and whose Format is "webvtt"; its Url becomes the subtitles and the
+# converted code becomes fileMetadata.sublanguage. Row ids start with the spec's
+# step in extract (s1 to s5) or "find" for _subtitle_url.
+
+SUB_EN = "https://v16-webapp.tiktok.com/subtitle/eng-US/?mime_type=text_vtt"
+SUB_EN_GB = "https://v16-webapp.tiktok.com/subtitle/eng-GB/?mime_type=text_vtt"
+SUB_EN_OTHER = "https://v16-webapp.tiktok.com/subtitle/eng-US/other.vtt"
+SUB_VI = "https://v16-webapp.tiktok.com/subtitle/vie-VN/?mime_type=text_vtt"
+
+
+def _sub(code_name: str, url: str, fmt: str = "webvtt") -> dict[str, Any]:
+    """One subtitleInfos entry (other real keys such as Source trimmed)."""
+    return {"LanguageCodeName": code_name, "Format": fmt, "Url": url, "Source": "ASR"}
+
+
+def _with_subs(*entries: dict[str, Any], **video: Any) -> dict[str, Any]:
+    return _item(video={"playAddr": PLAY, "subtitleInfos": list(entries), **video})
+
+
+_SUBS = _with_subs(_sub("vie-VN", SUB_VI), _sub("eng-US", SUB_EN))
+
+
+def _subs_result(
+    url: str, sublanguage: str, base: ExtractResult = RESULT
+) -> ExtractResult:
+    return dataclasses.replace(
+        base, subtitles_url=url, metadata=FileMetadata(sublanguage=sublanguage)
+    )
+
+
+# (item, subtitle_lang, expected)
+SUBTITLE_CASES = [
+    pytest.param(_SUBS, None, RESULT, id="s2 no subtitleLang: no subtitles"),
+    pytest.param(
+        _SUBS, "en", _subs_result(SUB_EN, "eng"), id="s3 en -> eng matches eng-US"
+    ),
+    pytest.param(
+        _SUBS, "vi", _subs_result(SUB_VI, "vie"), id="s3 vi -> vie matches vie-VN"
+    ),
+    pytest.param(
+        _SUBS, "en-US", _subs_result(SUB_EN, "eng"), id="s3 region is dropped first"
+    ),
+    pytest.param(_SUBS, "EN", _subs_result(SUB_EN, "eng"), id="s3 upper case"),
+    pytest.param(
+        _SUBS,
+        "eng",
+        _subs_result(SUB_EN, "en"),
+        id="s4 eng -> en still matches eng-US; sublanguage is 'en' for now",
+    ),
+    pytest.param(_SUBS, "xx", RESULT, id="s2 code can't be converted: no subtitles"),
+    pytest.param(_SUBS, "none", RESULT, id="s2 'none' converts to nothing as well"),
+    pytest.param(_SUBS, "de", RESULT, id="find no track in that language"),
+    pytest.param(
+        _with_subs(_sub("eng-US", SUB_EN), _sub("eng-GB", SUB_EN_GB)),
+        "en",
+        _subs_result(SUB_EN, "eng"),
+        id="find first match wins",
+    ),
+    pytest.param(
+        _with_subs(_sub("eng-GB", SUB_EN_GB)),
+        "en",
+        _subs_result(SUB_EN_GB, "eng"),
+        id="find prefix match, any region",
+    ),
+    pytest.param(
+        _with_subs(
+            _sub("vie-VN", SUB_VI),
+            _sub("eng-US", SUB_EN_OTHER, fmt="srt"),
+            _sub("eng-US", SUB_EN),
+        ),
+        "en",
+        _subs_result(SUB_EN, "eng"),
+        id="find needs both the language and webvtt in the same entry",
+    ),
+    pytest.param(
+        _with_subs(_sub("eng-US", SUB_EN, fmt="WEBVTT")),
+        "en",
+        RESULT,
+        id="find Format comparison is exact",
+    ),
+    pytest.param(
+        _with_subs(_sub("ENG-US", SUB_EN)),
+        "en",
+        RESULT,
+        id="find startswith is case-sensitive, like JS startsWith",
+    ),
+    pytest.param(
+        _with_subs({"LanguageCodeName": "eng-US", "Url": SUB_EN}),
+        "en",
+        RESULT,
+        id="find entry without Format doesn't match",
+    ),
+    pytest.param(
+        _with_subs({"Format": "webvtt", "Url": SUB_EN}),
+        "en",
+        RESULT,
+        id="find entry without LanguageCodeName doesn't match",
+    ),
+    pytest.param(
+        _with_subs(_sub("eng-US", ""), _sub("eng-GB", SUB_EN_GB)),
+        "en",
+        RESULT,
+        id="find first match has an empty Url: none, next isn't tried (deviation)",
+    ),
+    pytest.param(_with_subs(), "en", RESULT, id="find empty subtitleInfos"),
+    pytest.param(_item(), "en", RESULT, id="find subtitleInfos missing"),
+]
+
+
+@pytest.mark.parametrize(("item", "subtitle_lang", "expected"), SUBTITLE_CASES)
+def test_subtitles(
+    item: dict[str, Any], subtitle_lang: str | None, expected: ExtractResult
+) -> None:
+    assert _run(_text(_found(item)), subtitle_lang=subtitle_lang) == expected
+
+
+def test_subtitles_and_h265_together() -> None:
+    item = _with_subs(
+        _sub("eng-US", SUB_EN),
+        bitrateInfo=[{"CodecType": "h265_hvc1", "PlayAddr": {"UrlList": [H265]}}],
+    )
+    result = _run(_text(_found(item)), h265=True, subtitle_lang="en")
+    assert result == _subs_result(SUB_EN, "eng", base=_video_result(H265))
+
+
+def test_subtitle_url_with_escaped_slashes() -> None:
+    page = _found(_SUBS, escape_slashes=True)
+    assert _run(_text(page), subtitle_lang="en") == _subs_result(SUB_EN, "eng")
+
+
+def test_audio_mode_never_has_subtitles() -> None:
+    # cobalt only looks for subtitles inside `if (video)` (line 102).
+    result = _run(_text(_found(_SUBS)), audio=True, subtitle_lang="en")
+    assert result == _audio(PLAY)
+
+
+def test_subtitles_keep_the_cookie_header() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers=[("set-cookie", "tt_chain_token=abc; Path=/")],
+            text=_found(_SUBS),
+        )
+
+    assert _run(answer, subtitle_lang="en") == dataclasses.replace(
+        _subs_result(SUB_EN, "eng"), headers={"cookie": "tt_chain_token=abc"}
     )
 
 

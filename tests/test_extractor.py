@@ -42,6 +42,7 @@ def test_extract_result_metadata_defaults_to_empty() -> None:
     result = ExtractResult(url="u", filename="f.mp4", audio_filename="f_audio")
     assert result.metadata == FileMetadata()
     assert result.metadata.title is None
+    assert result.metadata.sublanguage is None
 
 
 def test_extract_result_metadata_is_not_shared() -> None:
@@ -66,7 +67,13 @@ def test_extract_result_headers_are_not_shared() -> None:
 # (instance, field to overwrite). Every domain model must be immutable.
 FROZEN_CASES = [
     pytest.param(
-        ExtractOptions(quality="720", is_audio_only=False, full_audio=False),
+        ExtractOptions(
+            quality="720",
+            is_audio_only=False,
+            full_audio=False,
+            allow_h265=False,
+            subtitle_lang=None,
+        ),
         "quality",
         id="options",
     ),
@@ -125,7 +132,13 @@ def run(
 PROTOCOL_CASES = [
     pytest.param(
         {"id": "abc"},
-        ExtractOptions(quality="720", is_audio_only=False, full_audio=False),
+        ExtractOptions(
+            quality="720",
+            is_audio_only=False,
+            full_audio=False,
+            allow_h265=False,
+            subtitle_lang=None,
+        ),
         ExtractResult(
             url="https://cdn.example/abc.mp4",
             filename="fake_abc_720.mp4",
@@ -135,7 +148,13 @@ PROTOCOL_CASES = [
     ),
     pytest.param(
         {"id": "abc"},
-        ExtractOptions(quality="1080", is_audio_only=True, full_audio=False),
+        ExtractOptions(
+            quality="1080",
+            is_audio_only=True,
+            full_audio=False,
+            allow_h265=False,
+            subtitle_lang=None,
+        ),
         ExtractResult(
             url="https://cdn.example/abc.mp4",
             filename="fake_abc_audio.mp4",
@@ -145,7 +164,13 @@ PROTOCOL_CASES = [
     ),
     pytest.param(
         {},
-        ExtractOptions(quality="720", is_audio_only=False, full_audio=False),
+        ExtractOptions(
+            quality="720",
+            is_audio_only=False,
+            full_audio=False,
+            allow_h265=False,
+            subtitle_lang=None,
+        ),
         ExtractError(ErrorCode.FETCH_EMPTY),
         id="error is returned, not raised",
     ),
