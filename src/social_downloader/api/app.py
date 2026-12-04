@@ -109,7 +109,7 @@ def get_resolver(
         )
 
         if isinstance(plan, RedirectPlan):
-            return 200, RedirectResponse(url=plan.url, filename=result.filename)
+            return 200, RedirectResponse(url=plan.url, filename=plan.filename)
 
         if isinstance(plan, PickerPlan):
             return _picker_response(plan)

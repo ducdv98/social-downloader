@@ -2,6 +2,7 @@ from dataclasses import dataclass, replace
 from typing import Literal, assert_never
 
 from social_downloader.domain.extractor import ExtractResult, MediaItem, MediaType
+from social_downloader.domain.filename import gif_filename, mute_filename
 from social_downloader.domain.options import (
     AudioBitrate,
     AudioFormat,
@@ -25,12 +26,14 @@ class AudioSettings:
 @dataclass(frozen=True)
 class RedirectPlan:
     url: str
+    filename: str
 
 
 @dataclass(frozen=True)
 class TunnelPlan:
     processing: ProcessingType
     urls: tuple[str, ...]
+    filename: str
     is_hls: bool = False
     audio: AudioSettings | None = None
 
@@ -39,6 +42,7 @@ class TunnelPlan:
 class LocalPlan:
     processing: ProcessingType
     urls: tuple[str, ...]
+    filename: str
     audio: AudioSettings | None = None
 
 
@@ -109,6 +113,7 @@ def _audio_plan(
         processing=processing,
         urls=(source,),
         is_hls=result.is_hls,
+        filename=f"{result.audio_filename}.{fmt}",
         audio=AudioSettings(format=fmt, bitrate=audio_bitrate, copy=copy),
     )
 
@@ -143,31 +148,58 @@ def plan_action(
 ) -> RedirectPlan | TunnelPlan | PickerPlan:
     match action:
         case "photo":
-            return TunnelPlan(processing="proxy", urls=(result.url,))
+            return TunnelPlan(
+                processing="proxy", urls=(result.url,), filename=result.filename
+            )
         case "gif":
-            return TunnelPlan(processing="gif", urls=(result.url,))
+            return TunnelPlan(
+                processing="gif",
+                urls=(result.url,),
+                filename=gif_filename(result.filename),
+            )
         case "hls":
             if result.audio_url is not None:
                 return TunnelPlan(
-                    processing="merge", urls=(result.url, result.audio_url), is_hls=True
+                    processing="merge",
+                    urls=(result.url, result.audio_url),
+                    is_hls=True,
+                    filename=result.filename,
                 )
-            return TunnelPlan(processing="remux", urls=(result.url,), is_hls=True)
+            return TunnelPlan(
+                processing="remux",
+                urls=(result.url,),
+                is_hls=True,
+                filename=result.filename,
+            )
         case "mute":
             if result.audio_url is not None and not result.is_hls:
-                return TunnelPlan(processing="proxy", urls=(result.url,))
+                return TunnelPlan(
+                    processing="proxy",
+                    urls=(result.url,),
+                    filename=mute_filename(result.filename),
+                )
             return TunnelPlan(
-                processing="mute", urls=(result.url,), is_hls=result.is_hls
+                processing="mute",
+                urls=(result.url,),
+                is_hls=result.is_hls,
+                filename=mute_filename(result.filename),
             )
         case "video":
             if result.audio_url is not None:
                 return TunnelPlan(
-                    processing="merge", urls=(result.url, result.audio_url)
+                    processing="merge",
+                    urls=(result.url, result.audio_url),
+                    filename=result.filename,
                 )
             if result.subtitles_url is not None or result.needs_remux:
-                return TunnelPlan(processing="remux", urls=(result.url,))
+                return TunnelPlan(
+                    processing="remux", urls=(result.url,), filename=result.filename
+                )
             if result.needs_proxy:
-                return TunnelPlan(processing="proxy", urls=(result.url,))
-            return RedirectPlan(url=result.url)
+                return TunnelPlan(
+                    processing="proxy", urls=(result.url,), filename=result.filename
+                )
+            return RedirectPlan(url=result.url, filename=result.filename)
         case "audio":
             return _audio_plan(
                 result, audio_format=audio_format, audio_bitrate=audio_bitrate
@@ -218,7 +250,7 @@ def apply_overrides(
     proxy = always_proxy or local_processing == "forced"
 
     if proxy and isinstance(plan, RedirectPlan):
-        plan = TunnelPlan(processing="proxy", urls=(plan.url,))
+        plan = TunnelPlan(processing="proxy", urls=(plan.url,), filename=plan.filename)
 
     if isinstance(plan, RedirectPlan):
         return plan
@@ -229,7 +261,12 @@ def apply_overrides(
     if local_processing == "forced" or (
         local_processing == "preferred" and plan.processing in _EXTRA_PROCESSING
     ):
-        return LocalPlan(processing=plan.processing, urls=plan.urls, audio=plan.audio)
+        return LocalPlan(
+            processing=plan.processing,
+            urls=plan.urls,
+            audio=plan.audio,
+            filename=plan.filename,
+        )
 
     return plan
 

@@ -34,6 +34,12 @@ SUBS = "https://cdn.example/s.vtt"
 PHOTO = "https://cdn.example/p.jpg"
 GIF = "https://cdn.example/g.mp4"
 
+# The names _result() gives, and what each action makes of them (domain/filename.py).
+NAME = "v.mp4"
+GIF_NAME = "v.gif"
+MUTE_NAME = "v_mute.mp4"
+AUDIO_NAME = "v_audio"  # the audio actions add ".<format>"
+
 # A post with three media items, in the order the extractor found them.
 ITEMS = (
     MediaItem(type="video", url=VIDEO),
@@ -58,8 +64,8 @@ def _result(
     """An ExtractResult with dummy url/filenames and only the given fields set."""
     return ExtractResult(
         url=VIDEO,
-        filename="v.mp4",
-        audio_filename="v_audio",
+        filename=NAME,
+        audio_filename=AUDIO_NAME,
         is_photo=is_photo,
         is_gif=is_gif,
         is_hls=is_hls,
@@ -244,26 +250,52 @@ def test_options_are_keyword_only() -> None:
 
 
 def test_tunnel_plan_is_not_hls_by_default() -> None:
-    assert TunnelPlan(processing="proxy", urls=(VIDEO,)).is_hls is False
+    assert TunnelPlan(processing="proxy", urls=(VIDEO,), filename=NAME).is_hls is False
 
 
 def test_tunnel_plan_has_no_audio_settings_by_default() -> None:
-    assert TunnelPlan(processing="proxy", urls=(VIDEO,)).audio is None
+    assert TunnelPlan(processing="proxy", urls=(VIDEO,), filename=NAME).audio is None
 
 
 def test_local_plan_has_no_audio_settings_by_default() -> None:
-    assert LocalPlan(processing="proxy", urls=(VIDEO,)).audio is None
+    assert LocalPlan(processing="proxy", urls=(VIDEO,), filename=NAME).audio is None
+
+
+@pytest.mark.parametrize(
+    ("cls", "kwargs"),
+    [
+        pytest.param(RedirectPlan, {"url": VIDEO}, id="redirect"),
+        pytest.param(
+            TunnelPlan, {"processing": "proxy", "urls": (VIDEO,)}, id="tunnel"
+        ),
+        pytest.param(LocalPlan, {"processing": "proxy", "urls": (VIDEO,)}, id="local"),
+    ],
+)
+def test_plans_require_a_filename(cls: Any, kwargs: dict[str, Any]) -> None:
+    # No default: a default of "" would let a branch forget the name and send "".
+    with pytest.raises(TypeError):
+        cls(**kwargs)
+
+
+def test_picker_plan_has_no_filename() -> None:
+    # A picker is several files, not one; its audio track is a TunnelPlan with
+    # its own filename.
+    assert not hasattr(PickerPlan(entries=()), "filename")
 
 
 @pytest.mark.parametrize(
     ("plan", "field"),
     [
-        pytest.param(RedirectPlan(url=VIDEO), "url", id="redirect"),
+        pytest.param(RedirectPlan(url=VIDEO, filename=NAME), "url", id="redirect"),
         pytest.param(
-            TunnelPlan(processing="proxy", urls=(VIDEO,)), "urls", id="tunnel"
+            TunnelPlan(processing="proxy", urls=(VIDEO,), filename=NAME),
+            "urls",
+            id="tunnel",
         ),
         pytest.param(
-            LocalPlan(processing="merge", urls=(VIDEO, AUDIO)), "urls", id="local"
+            LocalPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME),
+            "urls",
+            id="local",
         ),
         pytest.param(
             AudioSettings(format="mp3", bitrate="128", copy=False),
@@ -305,120 +337,134 @@ def test_plans_are_frozen(
 PLAN_CASES = [
     # --- photo: always proxied, nothing else matters
     pytest.param(
-        {}, "photo", TunnelPlan(processing="proxy", urls=(VIDEO,)), id="photo"
+        {},
+        "photo",
+        TunnelPlan(processing="proxy", urls=(VIDEO,), filename=NAME),
+        id="photo",
     ),
     pytest.param(
         {"audio_url": AUDIO},
         "photo",
-        TunnelPlan(processing="proxy", urls=(VIDEO,)),
+        TunnelPlan(processing="proxy", urls=(VIDEO,), filename=NAME),
         id="photo ignores audio url",
     ),
     # --- gif
-    pytest.param({}, "gif", TunnelPlan(processing="gif", urls=(VIDEO,)), id="gif"),
+    pytest.param(
+        {},
+        "gif",
+        TunnelPlan(processing="gif", urls=(VIDEO,), filename=GIF_NAME),
+        id="gif",
+    ),
     pytest.param(
         {"audio_url": AUDIO},
         "gif",
-        TunnelPlan(processing="gif", urls=(VIDEO,)),
+        TunnelPlan(processing="gif", urls=(VIDEO,), filename=GIF_NAME),
         id="gif ignores audio url",
     ),
     # --- hls: merge with separate audio, otherwise remux; always is_hls
     pytest.param(
         {"is_hls": True, "audio_url": AUDIO},
         "hls",
-        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), is_hls=True),
+        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME, is_hls=True),
         id="hls with audio -> merge",
     ),
     pytest.param(
         {"is_hls": True},
         "hls",
-        TunnelPlan(processing="remux", urls=(VIDEO,), is_hls=True),
+        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME, is_hls=True),
         id="hls without audio -> remux",
     ),
     pytest.param(
         {"is_hls": True, "needs_proxy": True},
         "hls",
-        TunnelPlan(processing="remux", urls=(VIDEO,), is_hls=True),
+        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME, is_hls=True),
         id="hls ignores needs_proxy",
     ),
     # --- mute: a video-only track needs no stripping, so it is just proxied
     pytest.param(
         {"audio_url": AUDIO},
         "mute",
-        TunnelPlan(processing="proxy", urls=(VIDEO,)),
+        # The name follows the action, not the processing: still "_mute".
+        TunnelPlan(processing="proxy", urls=(VIDEO,), filename=MUTE_NAME),
         id="mute with separate audio -> proxy video only",
     ),
     pytest.param(
         {"audio_url": AUDIO, "is_hls": True},
         "mute",
-        TunnelPlan(processing="mute", urls=(VIDEO,), is_hls=True),
+        TunnelPlan(processing="mute", urls=(VIDEO,), filename=MUTE_NAME, is_hls=True),
         id="mute hls with separate audio -> mute",
     ),
     pytest.param(
         {},
         "mute",
-        TunnelPlan(processing="mute", urls=(VIDEO,)),
+        TunnelPlan(processing="mute", urls=(VIDEO,), filename=MUTE_NAME),
         id="mute single file -> mute",
     ),
     pytest.param(
         {"is_hls": True},
         "mute",
-        TunnelPlan(processing="mute", urls=(VIDEO,), is_hls=True),
+        TunnelPlan(processing="mute", urls=(VIDEO,), filename=MUTE_NAME, is_hls=True),
         id="mute hls single file -> mute, keeps is_hls",
     ),
     # --- video: merge > remux > proxy > redirect
-    pytest.param({}, "video", RedirectPlan(url=VIDEO), id="video plain -> redirect"),
+    pytest.param(
+        {},
+        "video",
+        RedirectPlan(url=VIDEO, filename=NAME),
+        id="video plain -> redirect",
+    ),
     pytest.param(
         {"audio_url": AUDIO},
         "video",
-        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO)),
+        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME),
         id="video with audio -> merge",
     ),
     pytest.param(
         {"audio_url": AUDIO, "subtitles_url": SUBS},
         "video",
-        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO)),
+        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME),
         id="merge beats remux (subtitles)",
     ),
     pytest.param(
         {"audio_url": AUDIO, "needs_remux": True},
         "video",
-        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO)),
+        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME),
         id="merge beats remux (needs_remux)",
     ),
     pytest.param(
         {"audio_url": AUDIO, "needs_proxy": True},
         "video",
-        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO)),
+        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME),
         id="merge beats proxy",
     ),
     pytest.param(
         {"subtitles_url": SUBS},
         "video",
-        TunnelPlan(processing="remux", urls=(VIDEO,)),
+        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME),
         id="video with subtitles -> remux",
     ),
     pytest.param(
         {"needs_remux": True},
         "video",
-        TunnelPlan(processing="remux", urls=(VIDEO,)),
+        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME),
         id="video needs_remux -> remux",
     ),
     pytest.param(
         {"subtitles_url": SUBS, "needs_proxy": True},
         "video",
-        TunnelPlan(processing="remux", urls=(VIDEO,)),
+        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME),
         id="remux beats proxy (subtitles)",
     ),
     pytest.param(
         {"needs_remux": True, "needs_proxy": True},
         "video",
-        TunnelPlan(processing="remux", urls=(VIDEO,)),
+        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME),
         id="remux beats proxy (needs_remux)",
     ),
     pytest.param(
         {"needs_proxy": True},
         "video",
-        TunnelPlan(processing="proxy", urls=(VIDEO,)),
+        TunnelPlan(processing="proxy", urls=(VIDEO,), filename=NAME),
         id="video needs_proxy -> proxy",
     ),
 ]
@@ -470,14 +516,24 @@ AUDIO_PLAN_CASES = [
         {"best_audio": "mp3"},
         "best",
         "128",
-        TunnelPlan(processing="proxy", urls=(VIDEO,), audio=_audio("mp3", copy=False)),
+        TunnelPlan(
+            processing="proxy",
+            urls=(VIDEO,),
+            filename="v_audio.mp3",
+            audio=_audio("mp3", copy=False),
+        ),
         id="best + best_audio mp3 -> proxy mp3",
     ),
     pytest.param(
         {"best_audio": "opus"},
         "best",
         "128",
-        TunnelPlan(processing="proxy", urls=(VIDEO,), audio=_audio("opus", copy=False)),
+        TunnelPlan(
+            processing="proxy",
+            urls=(VIDEO,),
+            filename="v_audio.opus",
+            audio=_audio("opus", copy=False),
+        ),
         id="best + best_audio opus -> proxy opus",
     ),
     # --- "best" without a hint: copy the audio stream into m4a
@@ -485,7 +541,12 @@ AUDIO_PLAN_CASES = [
         {},
         "best",
         "128",
-        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("m4a", copy=True)),
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            filename="v_audio.m4a",
+            audio=_audio("m4a", copy=True),
+        ),
         id="best, no best_audio -> copy into m4a",
     ),
     # --- a specific format is always re-encoded, even when the service has it
@@ -493,35 +554,60 @@ AUDIO_PLAN_CASES = [
         {},
         "mp3",
         "128",
-        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("mp3", copy=False)),
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            filename="v_audio.mp3",
+            audio=_audio("mp3", copy=False),
+        ),
         id="mp3 -> re-encode mp3",
     ),
     pytest.param(
         {"best_audio": "mp3"},
         "mp3",
         "128",
-        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("mp3", copy=False)),
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            filename="v_audio.mp3",
+            audio=_audio("mp3", copy=False),
+        ),
         id="mp3 + best_audio mp3 -> still re-encode (only best proxies)",
     ),
     pytest.param(
         {},
         "ogg",
         "128",
-        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("ogg", copy=False)),
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            filename="v_audio.ogg",
+            audio=_audio("ogg", copy=False),
+        ),
         id="ogg -> re-encode ogg",
     ),
     pytest.param(
         {},
         "wav",
         "128",
-        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("wav", copy=False)),
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            filename="v_audio.wav",
+            audio=_audio("wav", copy=False),
+        ),
         id="wav -> re-encode wav",
     ),
     pytest.param(
         {"best_audio": "mp3"},
         "opus",
         "128",
-        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("opus", copy=False)),
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            filename="v_audio.opus",
+            audio=_audio("opus", copy=False),
+        ),
         id="opus + best_audio mp3 -> re-encode opus",
     ),
     # --- the bitrate is passed through unchanged
@@ -532,6 +618,7 @@ AUDIO_PLAN_CASES = [
         TunnelPlan(
             processing="audio",
             urls=(VIDEO,),
+            filename="v_audio.mp3",
             audio=_audio("mp3", copy=False, bitrate="320"),
         ),
         id="bitrate 320 is kept",
@@ -543,6 +630,7 @@ AUDIO_PLAN_CASES = [
         TunnelPlan(
             processing="proxy",
             urls=(VIDEO,),
+            filename="v_audio.mp3",
             audio=_audio("mp3", copy=False, bitrate="8"),
         ),
         id="bitrate is kept on the proxy path too",
@@ -555,6 +643,7 @@ AUDIO_PLAN_CASES = [
         TunnelPlan(
             processing="audio",
             urls=(VIDEO,),
+            filename="v_audio.mp3",
             is_hls=True,
             audio=_audio("mp3", copy=False),
         ),
@@ -567,6 +656,7 @@ AUDIO_PLAN_CASES = [
         TunnelPlan(
             processing="audio",
             urls=(VIDEO,),
+            filename="v_audio.m4a",
             is_hls=True,
             audio=_audio("m4a", copy=False),
         ),
@@ -579,6 +669,7 @@ AUDIO_PLAN_CASES = [
         TunnelPlan(
             processing="audio",
             urls=(VIDEO,),
+            filename="v_audio.mp3",
             is_hls=True,
             audio=_audio("mp3", copy=False),
         ),
@@ -589,21 +680,36 @@ AUDIO_PLAN_CASES = [
         {"audio_url": AUDIO},
         "best",
         "128",
-        TunnelPlan(processing="audio", urls=(AUDIO,), audio=_audio("m4a", copy=True)),
+        TunnelPlan(
+            processing="audio",
+            urls=(AUDIO,),
+            filename="v_audio.m4a",
+            audio=_audio("m4a", copy=True),
+        ),
         id="separate audio track is used, copy path",
     ),
     pytest.param(
         {"audio_url": AUDIO, "best_audio": "opus"},
         "best",
         "128",
-        TunnelPlan(processing="proxy", urls=(AUDIO,), audio=_audio("opus", copy=False)),
+        TunnelPlan(
+            processing="proxy",
+            urls=(AUDIO,),
+            filename="v_audio.opus",
+            audio=_audio("opus", copy=False),
+        ),
         id="separate audio track is used, proxy path",
     ),
     pytest.param(
         {"audio_url": AUDIO},
         "mp3",
         "128",
-        TunnelPlan(processing="audio", urls=(AUDIO,), audio=_audio("mp3", copy=False)),
+        TunnelPlan(
+            processing="audio",
+            urls=(AUDIO,),
+            filename="v_audio.mp3",
+            audio=_audio("mp3", copy=False),
+        ),
         id="separate audio track is used, re-encode path",
     ),
     pytest.param(
@@ -613,6 +719,7 @@ AUDIO_PLAN_CASES = [
         TunnelPlan(
             processing="audio",
             urls=(AUDIO,),
+            filename="v_audio.m4a",
             is_hls=True,
             audio=_audio("m4a", copy=False),
         ),
@@ -623,7 +730,12 @@ AUDIO_PLAN_CASES = [
         {"needs_proxy": True, "needs_remux": True, "subtitles_url": SUBS},
         "best",
         "128",
-        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("m4a", copy=True)),
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            filename="v_audio.m4a",
+            audio=_audio("m4a", copy=True),
+        ),
         id="video hints are ignored",
     ),
 ]
@@ -653,55 +765,69 @@ def test_plan_audio(
 # (fields on the result, convert_gif, download_mode, expected plan)
 PIPELINE_CASES = [
     pytest.param(
-        {}, True, "auto", RedirectPlan(url=VIDEO), id="streamable-like -> redirect"
+        {},
+        True,
+        "auto",
+        RedirectPlan(url=VIDEO, filename=NAME),
+        id="streamable-like -> redirect",
     ),
     pytest.param(
         {"needs_proxy": True},
         True,
         "auto",
-        TunnelPlan(processing="proxy", urls=(VIDEO,)),
+        TunnelPlan(processing="proxy", urls=(VIDEO,), filename=NAME),
         id="tiktok-like -> proxy",
     ),
     pytest.param(
         {"needs_proxy": True, "subtitles_url": SUBS},
         True,
         "auto",
-        TunnelPlan(processing="remux", urls=(VIDEO,)),
+        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME),
         id="tiktok-like with subtitles -> remux",
     ),
     pytest.param(
         {"is_gif": True},
         True,
         "auto",
-        TunnelPlan(processing="gif", urls=(VIDEO,)),
+        TunnelPlan(processing="gif", urls=(VIDEO,), filename=GIF_NAME),
         id="twitter gif, convert on -> gif",
     ),
     pytest.param(
         {"is_gif": True},
         False,
         "auto",
-        RedirectPlan(url=VIDEO),
+        RedirectPlan(url=VIDEO, filename=NAME),
         id="twitter gif, convert off -> redirect to the mp4",
     ),
     pytest.param(
         {"audio_url": AUDIO},
         True,
         "mute",
-        TunnelPlan(processing="proxy", urls=(VIDEO,)),
+        TunnelPlan(processing="proxy", urls=(VIDEO,), filename=MUTE_NAME),
         id="separate tracks, mute -> proxy video only",
     ),
     pytest.param(
         {},
         True,
         "audio",
-        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("m4a", copy=True)),
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            filename="v_audio.m4a",
+            audio=_audio("m4a", copy=True),
+        ),
         id="audio mode, no hint -> copy into m4a",
     ),
     pytest.param(
         {"is_audio_only": True, "best_audio": "opus"},
         True,
         "mute",
-        TunnelPlan(processing="proxy", urls=(VIDEO,), audio=_audio("opus", copy=False)),
+        TunnelPlan(
+            processing="proxy",
+            urls=(VIDEO,),
+            filename="v_audio.opus",
+            audio=_audio("opus", copy=False),
+        ),
         id="soundcloud-like audio-only media, mute -> proxy opus",
     ),
 ]
@@ -864,11 +990,14 @@ def test_plan_action_convert_gif_is_keyword_only() -> None:
 #      (merge, remux, mute, audio, gif).
 # A redirect is never local under `preferred`: it needs no work.
 
-REDIRECT = RedirectPlan(url=VIDEO)
-PROXY = TunnelPlan(processing="proxy", urls=(VIDEO,))
-MERGE = TunnelPlan(processing="merge", urls=(VIDEO, AUDIO))
+REDIRECT = RedirectPlan(url=VIDEO, filename=NAME)
+PROXY = TunnelPlan(processing="proxy", urls=(VIDEO,), filename=NAME)
+MERGE = TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME)
 AUDIO_TUNNEL = TunnelPlan(
-    processing="audio", urls=(AUDIO,), audio=_audio("mp3", copy=False)
+    processing="audio",
+    urls=(AUDIO,),
+    filename="v_audio.mp3",
+    audio=_audio("mp3", copy=False),
 )
 
 # (input plan, always_proxy, local_processing, expected)
@@ -893,10 +1022,10 @@ OVERRIDE_CASES = [
     pytest.param(PROXY, False, "preferred", PROXY, id="proxy tunnel + preferred"),
     *[
         pytest.param(
-            TunnelPlan(processing=processing, urls=(VIDEO,)),
+            TunnelPlan(processing=processing, urls=(VIDEO,), filename=NAME),
             False,
             "preferred",
-            LocalPlan(processing=processing, urls=(VIDEO,)),
+            LocalPlan(processing=processing, urls=(VIDEO,), filename=NAME),
             id=f"{processing} tunnel + preferred -> local",
         )
         for processing in ("merge", "remux", "mute", "audio", "gif")
@@ -905,14 +1034,19 @@ OVERRIDE_CASES = [
         MERGE,
         False,
         "preferred",
-        LocalPlan(processing="merge", urls=(VIDEO, AUDIO)),
+        LocalPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME),
         id="merge keeps both urls",
     ),
     pytest.param(
         AUDIO_TUNNEL,
         False,
         "preferred",
-        LocalPlan(processing="audio", urls=(AUDIO,), audio=_audio("mp3", copy=False)),
+        LocalPlan(
+            processing="audio",
+            urls=(AUDIO,),
+            filename="v_audio.mp3",
+            audio=_audio("mp3", copy=False),
+        ),
         id="audio keeps its audio settings",
     ),
     # --- forced: always local, and implies always_proxy
@@ -920,43 +1054,43 @@ OVERRIDE_CASES = [
         REDIRECT,
         False,
         "forced",
-        LocalPlan(processing="proxy", urls=(VIDEO,)),
+        LocalPlan(processing="proxy", urls=(VIDEO,), filename=NAME),
         id="redirect + forced -> proxy, then local",
     ),
     pytest.param(
         PROXY,
         False,
         "forced",
-        LocalPlan(processing="proxy", urls=(VIDEO,)),
+        LocalPlan(processing="proxy", urls=(VIDEO,), filename=NAME),
         id="proxy tunnel + forced -> local",
     ),
     pytest.param(
         MERGE,
         True,
         "forced",
-        LocalPlan(processing="merge", urls=(VIDEO, AUDIO)),
+        LocalPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME),
         id="merge tunnel + always_proxy + forced -> local",
     ),
     # --- HLS never goes local
     pytest.param(
-        TunnelPlan(processing="remux", urls=(VIDEO,), is_hls=True),
+        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME, is_hls=True),
         False,
         "forced",
-        TunnelPlan(processing="remux", urls=(VIDEO,), is_hls=True),
+        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME, is_hls=True),
         id="hls remux + forced -> stays a tunnel",
     ),
     pytest.param(
-        TunnelPlan(processing="mute", urls=(VIDEO,), is_hls=True),
+        TunnelPlan(processing="mute", urls=(VIDEO,), filename=MUTE_NAME, is_hls=True),
         False,
         "preferred",
-        TunnelPlan(processing="mute", urls=(VIDEO,), is_hls=True),
+        TunnelPlan(processing="mute", urls=(VIDEO,), filename=MUTE_NAME, is_hls=True),
         id="hls mute + preferred -> stays a tunnel",
     ),
     pytest.param(
-        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), is_hls=True),
+        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME, is_hls=True),
         True,
         "forced",
-        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), is_hls=True),
+        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME, is_hls=True),
         id="hls merge + always_proxy + forced -> stays a tunnel",
     ),
 ]
@@ -1086,25 +1220,45 @@ PICKER_AUDIO_CASES = [
     pytest.param(
         {"is_audio_only": True},
         "mp3",
-        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("mp3", copy=False)),
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            filename="v_audio.mp3",
+            audio=_audio("mp3", copy=False),
+        ),
         id="mp3 requested -> re-encode",
     ),
     pytest.param(
         {"is_audio_only": True, "best_audio": "mp3"},
         "best",
-        TunnelPlan(processing="proxy", urls=(VIDEO,), audio=_audio("mp3", copy=False)),
+        TunnelPlan(
+            processing="proxy",
+            urls=(VIDEO,),
+            filename="v_audio.mp3",
+            audio=_audio("mp3", copy=False),
+        ),
         id="best + mp3 hint -> proxy the mp3",
     ),
     pytest.param(
         {"is_audio_only": True, "best_audio": "mp3"},
         "opus",
-        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("opus", copy=False)),
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            filename="v_audio.opus",
+            audio=_audio("opus", copy=False),
+        ),
         id="mp3 hint, opus requested -> re-encode",
     ),
     pytest.param(
         {"is_audio_only": True},
         "best",
-        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("m4a", copy=True)),
+        TunnelPlan(
+            processing="audio",
+            urls=(VIDEO,),
+            filename="v_audio.m4a",
+            audio=_audio("m4a", copy=True),
+        ),
         id="best without hint -> copy into m4a (deviation)",
     ),
 ]
@@ -1198,23 +1352,25 @@ BASE_OPTIONS = DecideOptions(
 
 # (fields on the result, options that differ from BASE_OPTIONS, expected)
 DECIDE_CASES = [
-    pytest.param({}, {}, RedirectPlan(url=VIDEO), id="defaults -> redirect"),
+    pytest.param(
+        {}, {}, RedirectPlan(url=VIDEO, filename=NAME), id="defaults -> redirect"
+    ),
     pytest.param(
         {"is_gif": True},
         {"convert_gif": True},
-        TunnelPlan(processing="gif", urls=(VIDEO,)),
+        TunnelPlan(processing="gif", urls=(VIDEO,), filename=GIF_NAME),
         id="convert_gif reaches choose_action (on)",
     ),
     pytest.param(
         {"is_gif": True},
         {"convert_gif": False},
-        RedirectPlan(url=VIDEO),
+        RedirectPlan(url=VIDEO, filename=NAME),
         id="convert_gif reaches choose_action (off)",
     ),
     pytest.param(
         {},
         {"download_mode": "mute"},
-        TunnelPlan(processing="mute", urls=(VIDEO,)),
+        TunnelPlan(processing="mute", urls=(VIDEO,), filename=MUTE_NAME),
         id="download_mode reaches choose_action",
     ),
     pytest.param(
@@ -1223,6 +1379,7 @@ DECIDE_CASES = [
         TunnelPlan(
             processing="audio",
             urls=(VIDEO,),
+            filename="v_audio.opus",
             audio=_audio("opus", copy=False, bitrate="320"),
         ),
         id="audio_format and audio_bitrate reach plan_action",
@@ -1230,19 +1387,19 @@ DECIDE_CASES = [
     pytest.param(
         {},
         {"always_proxy": True},
-        TunnelPlan(processing="proxy", urls=(VIDEO,)),
+        TunnelPlan(processing="proxy", urls=(VIDEO,), filename=NAME),
         id="always_proxy reaches apply_overrides",
     ),
     pytest.param(
         {"audio_url": AUDIO},
         {"local_processing": "preferred"},
-        LocalPlan(processing="merge", urls=(VIDEO, AUDIO)),
+        LocalPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME),
         id="local_processing reaches apply_overrides (preferred)",
     ),
     pytest.param(
         {},
         {"local_processing": "forced"},
-        LocalPlan(processing="proxy", urls=(VIDEO,)),
+        LocalPlan(processing="proxy", urls=(VIDEO,), filename=NAME),
         id="local_processing reaches apply_overrides (forced)",
     ),
     # --- pickers
@@ -1277,7 +1434,10 @@ DECIDE_CASES = [
         replace(
             PICKER,
             audio=TunnelPlan(
-                processing="proxy", urls=(VIDEO,), audio=_audio("mp3", copy=False)
+                processing="proxy",
+                urls=(VIDEO,),
+                filename="v_audio.mp3",
+                audio=_audio("mp3", copy=False),
             ),
         ),
         id="audio_format reaches the picker audio",
@@ -1290,6 +1450,7 @@ DECIDE_CASES = [
             audio=TunnelPlan(
                 processing="audio",
                 urls=(VIDEO,),
+                filename="v_audio.mp3",
                 audio=_audio("mp3", copy=False, bitrate="320"),
             ),
         ),
@@ -1304,3 +1465,150 @@ def test_decide(
 ) -> None:
     options = replace(BASE_OPTIONS, **changes)
     assert decide(_result(**fields), options) == expected
+
+
+# --- decide: the filename follows the action (item 6, Half A) -----------------------
+#
+# cobalt: match-action.js lines 31-60 and 174-176 (services without
+# filenameAttributes, which is all of ours):
+#   - photo, hls, video: the extractor's filename, unchanged.
+#   - gif:   the name without its extension, plus ".gif".
+#   - mute:  "_mute" before the extension, even when the plan is a plain proxy.
+#   - audio: the extractor's audio_filename plus "." and the RESOLVED format
+#            ("best" has already become the hint or "m4a").
+# The overrides build new plans, and each one must keep the name.
+
+# (fields on the result, options that differ from BASE_OPTIONS, expected filename)
+FILENAME_CASES = [
+    # --- unchanged
+    pytest.param({}, {}, NAME, id="video redirect"),
+    pytest.param({"needs_proxy": True}, {}, NAME, id="video proxy"),
+    pytest.param({"subtitles_url": SUBS}, {}, NAME, id="video remux"),
+    pytest.param({"audio_url": AUDIO}, {}, NAME, id="video merge"),
+    pytest.param({"is_photo": True}, {}, NAME, id="photo"),
+    pytest.param({"is_hls": True}, {}, NAME, id="hls remux"),
+    pytest.param({"is_hls": True, "audio_url": AUDIO}, {}, NAME, id="hls merge"),
+    # --- gif
+    pytest.param({"is_gif": True}, {}, GIF_NAME, id="gif, convert on -> .gif"),
+    pytest.param(
+        {"is_gif": True}, {"convert_gif": False}, NAME, id="gif, convert off -> .mp4"
+    ),
+    # --- mute
+    pytest.param({}, {"download_mode": "mute"}, MUTE_NAME, id="mute single file"),
+    pytest.param(
+        {"audio_url": AUDIO},
+        {"download_mode": "mute"},
+        MUTE_NAME,
+        id="mute proxy branch still gets _mute",
+    ),
+    pytest.param({"is_hls": True}, {"download_mode": "mute"}, MUTE_NAME, id="mute hls"),
+    # --- audio: the resolved format, never "best"
+    pytest.param({}, {"download_mode": "audio"}, "v_audio.mp3", id="audio mp3 -> .mp3"),
+    pytest.param(
+        {"best_audio": "mp3"},
+        {"download_mode": "audio", "audio_format": "best"},
+        "v_audio.mp3",
+        id="audio best + mp3 hint -> .mp3",
+    ),
+    pytest.param(
+        {},
+        {"download_mode": "audio", "audio_format": "best"},
+        "v_audio.m4a",
+        id="audio best, no hint -> .m4a",
+    ),
+    pytest.param(
+        {"is_hls": True, "best_audio": "mp3"},
+        {"download_mode": "audio", "audio_format": "opus"},
+        "v_audio.opus",
+        id="audio hls opus -> .opus",
+    ),
+    pytest.param(
+        {"is_audio_only": True, "best_audio": "opus"},
+        {"audio_format": "best"},
+        "v_audio.opus",
+        id="audio-only media uses the audio name",
+    ),
+    pytest.param(
+        {"is_audio_only": True},
+        {"download_mode": "mute"},
+        "v_audio.mp3",
+        id="audio-only media cancels mute, so no _mute",
+    ),
+    # --- the overrides keep the name
+    pytest.param({}, {"always_proxy": True}, NAME, id="always_proxy redirect -> proxy"),
+    pytest.param(
+        {}, {"local_processing": "forced"}, NAME, id="forced redirect -> local"
+    ),
+    pytest.param(
+        {"audio_url": AUDIO},
+        {"local_processing": "preferred"},
+        NAME,
+        id="preferred merge -> local",
+    ),
+    pytest.param(
+        {},
+        {"download_mode": "mute", "local_processing": "forced"},
+        MUTE_NAME,
+        id="forced mute -> local keeps _mute",
+    ),
+    pytest.param(
+        {},
+        {"download_mode": "audio", "local_processing": "preferred"},
+        "v_audio.mp3",
+        id="preferred audio -> local keeps the audio name",
+    ),
+    pytest.param(
+        {"is_gif": True},
+        {"always_proxy": True, "local_processing": "forced"},
+        GIF_NAME,
+        id="forced gif -> local keeps .gif",
+    ),
+]
+
+
+@pytest.mark.parametrize(("fields", "changes", "expected"), FILENAME_CASES)
+def test_decide_filename(
+    fields: dict[str, Any], changes: dict[str, Any], expected: str
+) -> None:
+    plan = decide(_result(**fields), replace(BASE_OPTIONS, **changes))
+    assert not isinstance(plan, PickerPlan)
+    assert plan.filename == expected
+
+
+# (fields on the result besides items, options that differ, expected track filename)
+PICKER_FILENAME_CASES = [
+    pytest.param(
+        {"is_audio_only": True},
+        {"audio_format": "best"},
+        "v_audio.m4a",
+        id="best, no hint -> .m4a",
+    ),
+    pytest.param(
+        {"is_audio_only": True, "best_audio": "mp3"},
+        {"audio_format": "best"},
+        "v_audio.mp3",
+        id="best + mp3 hint -> .mp3",
+    ),
+    pytest.param(
+        {"is_audio_only": True, "best_audio": "mp3"},
+        {"audio_format": "opus"},
+        "v_audio.opus",
+        id="opus requested -> .opus",
+    ),
+    pytest.param(
+        {"is_audio_only": True},
+        {"always_proxy": True},
+        "v_audio.mp3",
+        id="always_proxy keeps the track name",
+    ),
+]
+
+
+@pytest.mark.parametrize(("fields", "changes", "expected"), PICKER_FILENAME_CASES)
+def test_decide_picker_audio_filename(
+    fields: dict[str, Any], changes: dict[str, Any], expected: str
+) -> None:
+    plan = decide(_result(items=ITEMS, **fields), replace(BASE_OPTIONS, **changes))
+    assert isinstance(plan, PickerPlan)
+    assert plan.audio is not None
+    assert plan.audio.filename == expected
