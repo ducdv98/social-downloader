@@ -8,6 +8,7 @@ from social_downloader.domain.extractor import (
     ExtractOptions,
     ExtractResult,
     FileMetadata,
+    MediaItem,
 )
 from social_downloader.domain.language import convert_language_code
 from social_downloader.domain.options import OutputAudioFormat
@@ -20,6 +21,7 @@ SHORT_URL = "https://vt.tiktok.com/{short_link}"
 _DATA_START = '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
 _DATA_END = "</script>"
 _SHORT_LINK_USER_AGENT: Final = GENERIC_USER_AGENT.partition(" Chrome/1")[0]
+_JPEG_MARKER: Final = ".jpeg?"
 
 _MP3_MARKER: Final = "mime_type=audio_mpeg"
 
@@ -55,7 +57,16 @@ class _Music(BaseModel):
     play_url: str = Field(alias="playUrl", default="")
 
 
-class _ImagePost(BaseModel): ...
+class _ImageUrl(BaseModel):
+    url_list: list[str] = Field(alias="urlList", default_factory=list)
+
+
+class _Image(BaseModel):
+    image_url: _ImageUrl = Field(alias="imageURL", default_factory=_ImageUrl)
+
+
+class _ImagePost(BaseModel):
+    images: list[_Image] = Field(default_factory=list)
 
 
 class _ItemStruct(BaseModel):
@@ -138,6 +149,18 @@ def _h265_url(video: _Video) -> str | None:
     return h265.play_addr.url_list[0]
 
 
+def _photo_items(image_post: _ImagePost) -> tuple[MediaItem, ...] | None:
+    if not image_post.images:
+        return None
+    items: list[MediaItem] = []
+    for image in image_post.images:
+        url = next((u for u in image.image_url.url_list if _JPEG_MARKER in u), None)
+        if url is None:
+            return None
+        items.append(MediaItem(type="photo", url=url)) if url is not None else ()
+    return tuple(items)
+
+
 class TikTokExtractor:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self.client = client
@@ -215,9 +238,7 @@ class TikTokExtractor:
         if options.allow_h265:
             play_addr = _h265_url(item.video) or play_addr
 
-        if not options.is_audio_only:
-            if item.image_post is not None:
-                return ExtractError(ErrorCode.FETCH_EMPTY)  # temporary
+        if not options.is_audio_only and item.image_post is None:
             if play_addr == "":
                 return ExtractError(ErrorCode.FETCH_EMPTY)
 
@@ -247,12 +268,26 @@ class TikTokExtractor:
             audio_url = item.music.play_url
             audio_filename = f"{audio_filename}_original"
 
-        if audio_url == "":
-            return ExtractError(ErrorCode.FETCH_EMPTY)
-
         best_audio: OutputAudioFormat | None = (
             "mp3" if _MP3_MARKER in audio_url else None
         )
+
+        if item.image_post is not None and not options.is_audio_only:
+            items = _photo_items(item.image_post)
+            if items is None:
+                return ExtractError(ErrorCode.FETCH_EMPTY)
+            return ExtractResult(
+                url=audio_url,
+                filename="",
+                audio_filename=audio_filename,
+                is_audio_only=audio_url != "",
+                best_audio=best_audio,
+                headers=headers,
+                items=items,
+            )
+
+        if audio_url == "":
+            return ExtractError(ErrorCode.FETCH_EMPTY)
 
         return ExtractResult(
             url=audio_url,

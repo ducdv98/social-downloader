@@ -23,7 +23,11 @@ import pytest
 import respx
 
 from social_downloader.domain.errors import ErrorCode, ExtractError
-from social_downloader.domain.extractor import ExtractOptions, ExtractResult
+from social_downloader.domain.extractor import (
+    ExtractOptions,
+    ExtractResult,
+    MediaItem,
+)
 from social_downloader.extractors.tiktok import TikTokExtractor
 from social_downloader.infra.http import create_http_client
 
@@ -137,12 +141,6 @@ def test_recorded_video() -> None:
 
 # (post id, fixture, expected)
 RECORDED_ERROR_CASES = [
-    pytest.param(
-        PHOTO_ID,
-        "photo",
-        ExtractError(ErrorCode.FETCH_EMPTY),
-        id="photo post (temporary, until the picker)",
-    ),
     pytest.param(
         DELETED_ID,
         "deleted",
@@ -288,3 +286,50 @@ def test_unmocked_request_never_reaches_the_internet() -> None:
         )
         with pytest.raises(AssertionError):
             asyncio.run(scenario())
+
+
+# --- Photo post as a picker (5c) ---------------------------------------------------
+
+
+def _first_jpeg_urls() -> list[str]:
+    # cobalt tiktok.js:137: the first URL in each urlList that contains ".jpeg?".
+    images = _item("photo")["imagePost"]["images"]
+    return [
+        next(url for url in image["imageURL"]["urlList"] if ".jpeg?" in url)
+        for image in images
+    ]
+
+
+def test_recorded_photo_is_a_picker() -> None:
+    # cobalt's test "images" expects a picker. Both audio URLs are empty for an
+    # anonymous visitor (test_recordings_have_no_music_url), so the picker has
+    # no background track, and the photos still go out.
+    author = _item("photo")["author"]["uniqueId"]
+    assert _run(PHOTO_ID, _html("photo")) == ExtractResult(
+        url="",
+        filename="",
+        audio_filename=f"tiktok_{author}_{PHOTO_ID}_audio_original",
+        items=tuple(MediaItem(type="photo", url=url) for url in _first_jpeg_urls()),
+    )
+
+
+def test_recorded_photo_pinned_shape() -> None:
+    # What the recording looked like: 10 images, each with two .jpeg? mirrors.
+    images = _item("photo")["imagePost"]["images"]
+    assert len(images) == 10
+    for image in images:
+        urls = image["imageURL"]["urlList"]
+        assert len(urls) == 2
+        assert all("~tplv-photomode-image.jpeg?" in url for url in urls)
+    result = _run(PHOTO_ID, _html("photo"))
+    assert isinstance(result, ExtractResult)
+    assert len(result.items) == 10
+    assert not result.is_audio_only
+
+
+def test_recorded_photo_full_audio_is_still_a_picker() -> None:
+    # tiktokFullAudio only changes the (empty) background track.
+    result = _run(PHOTO_ID, _html("photo"), full_audio=True)
+    assert isinstance(result, ExtractResult)
+    assert len(result.items) == 10
+    assert result.url == ""

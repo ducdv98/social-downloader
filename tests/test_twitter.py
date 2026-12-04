@@ -2,11 +2,13 @@
 
 4a: the guest token. 4b-1: the syndication token. 4b-2: the syndication
 request and the media list. 4c: one media item to an ExtractResult.
+5b: several media items to a picker result.
 
 cobalt: api/src/processing/services/twitter.js, lines 13-19 (commonHeaders),
 39-53 (bestQuality, stripVideoURL), 55-70 (getGuestToken), 72-89
 (requestSyndication), 213-214 (no token gives fetch.fail), 232-248 (the fallback
-and its fetch.empty), 250-255 (the index, getFileExt) and 293-325 (one item);
+and its fetch.empty), 250-255 (the index, getFileExt), 293-325 (one item) and
+326-368 (several items, the picker);
 api/src/processing/match.js:83 (`index: patternMatch.index - 1`).
 The recorded syndication answers are in test_twitter_recorded.py.
 """
@@ -23,6 +25,7 @@ from social_downloader.domain.extractor import (
     ExtractOptions,
     Extractor,
     ExtractResult,
+    MediaItem,
 )
 from social_downloader.extractors.twitter import (
     SYNDICATION_URL,
@@ -32,7 +35,9 @@ from social_downloader.extractors.twitter import (
     _file_extension,
     _js_to_base36,
     _Media,
+    _media_item,
     _media_result,
+    _picker_result,
     _select,
     _strip_tag,
     _syndication_token,
@@ -796,13 +801,20 @@ def test_extract_one_photo() -> None:
     assert result.url == f"{PHOTO_URL}?name=4096x4096"
 
 
-def test_extract_several_items_gives_fetch_empty_for_now() -> None:
-    # Temporary until the picker (Phase 4, item 5).
+def test_extract_several_items_gives_a_picker() -> None:
     api = FakeApi(
         _token("123"),
         _media_details(VIDEO_MEDIA, {"type": "photo", "media_url_https": PHOTO_URL}),
     )
-    assert _extract(api) == ExtractError(ErrorCode.FETCH_EMPTY)
+    assert _extract(api) == ExtractResult(
+        url="",
+        filename="",
+        audio_filename="",
+        items=(
+            MediaItem(type="video", url="https://v/a.mp4"),
+            MediaItem(type="photo", url=f"{PHOTO_URL}?name=4096x4096"),
+        ),
+    )
 
 
 def test_extract_index_picks_one_of_several() -> None:
@@ -816,9 +828,12 @@ def test_extract_index_picks_one_of_several() -> None:
     assert result.filename == f"twitter_{TWEET_ID}.jpg"
 
 
-def test_extract_out_of_range_index_on_several_gives_fetch_empty_for_now() -> None:
+def test_extract_out_of_range_index_on_several_gives_a_picker() -> None:
+    # twitter.js:250-252: an index out of range keeps every item.
     api = FakeApi(_token("123"), _media_details(VIDEO_MEDIA, VIDEO_MEDIA))
-    assert _extract(api, index="9") == ExtractError(ErrorCode.FETCH_EMPTY)
+    result = _extract(api, index="9")
+    assert isinstance(result, ExtractResult)
+    assert len(result.items) == 2
 
 
 def test_extract_index_on_one_item_is_ignored() -> None:
@@ -831,3 +846,128 @@ def test_extract_index_on_one_item_is_ignored() -> None:
 def test_extract_unusable_item_gives_fetch_empty() -> None:
     api = FakeApi(_token("123"), _media_details({"type": "video"}))
     assert _extract(api) == ExtractError(ErrorCode.FETCH_EMPTY)
+
+
+# --- 5b: _media_item (one entry of cobalt's picker, twitter.js:330-366) ----------
+#
+# The extractor reports what the post holds; the decider applies convertGif
+# (5a, _picker_entry). Two differences from the single-item path (_media_result):
+#   - a photo needs no file extension: cobalt only uses it for the thumbnail's
+#     tunnel filename (twitter.js:328), and we send no thumbnails (ADR 0008);
+#   - nothing is marked is_photo or is_gif: the item's type says it.
+
+# (source item, expected MediaItem)
+MEDIA_ITEM_CASES = [
+    pytest.param(
+        _Media(type="photo", media_url_https=PHOTO_URL),
+        MediaItem(type="photo", url=f"{PHOTO_URL}?name=4096x4096"),
+        id="photo -> the 4096x4096 size",
+    ),
+    pytest.param(
+        _Media(type="photo", media_url_https="https://pbs.twimg.com/media/abc"),
+        MediaItem(type="photo", url="https://pbs.twimg.com/media/abc?name=4096x4096"),
+        id="photo without extension still works",
+    ),
+    pytest.param(
+        _video(),
+        MediaItem(type="video", url="https://v/hi"),
+        id="video -> best mp4, tag stripped",
+    ),
+    pytest.param(
+        _video("animated_gif"),
+        MediaItem(type="gif", url="https://v/hi"),
+        id="animated_gif -> gif, best mp4",
+    ),
+]
+
+
+@pytest.mark.parametrize(("item", "expected"), MEDIA_ITEM_CASES)
+def test_media_item(item: _Media, expected: MediaItem) -> None:
+    assert _media_item(item) == expected
+
+
+# cobalt's bestQuality runs `reduce` on an empty array and crashes the whole
+# request into fetch.critical (open question 27); we return None and the
+# caller answers fetch.empty.
+MEDIA_ITEM_NONE_CASES = [
+    pytest.param(_Media(type="video"), id="video without video_info"),
+    pytest.param(
+        _Media(type="video", video_info=_VideoInfo(variants=[HLS])),
+        id="video with hls only",
+    ),
+    pytest.param(_Media(type="animated_gif"), id="gif without video_info"),
+    pytest.param(
+        _Media(type="video", video_info=_VideoInfo(variants=[_mp4(1, "")])),
+        id="video with an empty mp4 url",
+    ),
+]
+
+
+@pytest.mark.parametrize("item", MEDIA_ITEM_NONE_CASES)
+def test_media_item_without_mp4_gives_none(item: _Media) -> None:
+    assert _media_item(item) is None
+
+
+# --- 5b: _picker_result ---------------------------------------------------------
+#
+# A picker has no single file, so url, filename and audio_filename are "" for
+# now (open question 30): the decider returns "picker" before it reads url, and
+# the resolver never reads filename for a picker.
+
+
+def test_picker_result_keeps_the_order() -> None:
+    media = [
+        _video(),
+        _Media(type="photo", media_url_https=PHOTO_URL),
+        _video("animated_gif"),
+    ]
+    assert _picker_result(media) == ExtractResult(
+        url="",
+        filename="",
+        audio_filename="",
+        items=(
+            MediaItem(type="video", url="https://v/hi"),
+            MediaItem(type="photo", url=f"{PHOTO_URL}?name=4096x4096"),
+            MediaItem(type="gif", url="https://v/hi"),
+        ),
+    )
+
+
+def test_picker_result_sets_no_single_item_flags() -> None:
+    # The decider must reach "picker" from items alone; is_photo would win over it.
+    result = _picker_result([_Media(type="photo", media_url_https=PHOTO_URL)] * 2)
+    assert isinstance(result, ExtractResult)
+    assert not result.is_photo
+    assert not result.is_gif
+    assert not result.needs_proxy
+    assert result.headers == {}
+
+
+@pytest.mark.parametrize(
+    "position", [pytest.param(0, id="first"), pytest.param(2, id="last")]
+)
+def test_picker_result_one_unusable_item_gives_fetch_empty(position: int) -> None:
+    media = [_video(), _Media(type="photo", media_url_https=PHOTO_URL), _video()]
+    media[position] = _Media(type="video")  # no video_info, so no mp4
+    assert _picker_result(media) == ExtractError(ErrorCode.FETCH_EMPTY)
+
+
+def test_picker_result_does_not_change_its_input() -> None:
+    media = [_video(), _Media(type="photo", media_url_https=PHOTO_URL)]
+    before = list(media)
+    _picker_result(media)
+    assert media == before
+
+
+def test_extract_picker_with_an_unusable_item_gives_fetch_empty() -> None:
+    api = FakeApi(_token("123"), _media_details(VIDEO_MEDIA, {"type": "video"}))
+    assert _extract(api) == ExtractError(ErrorCode.FETCH_EMPTY)
+
+
+def test_extract_picker_with_photos_without_extension() -> None:
+    # One photo without an extension fails (4c); two of them are a picker.
+    bare = {"type": "photo", "media_url_https": "https://pbs.twimg.com/media/abc"}
+    api = FakeApi(_token("123"), _media_details(bare, bare))
+    result = _extract(api)
+    assert isinstance(result, ExtractResult)
+    assert [item.type for item in result.items] == ["photo", "photo"]

@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Literal, Protocol
 
 from social_downloader.domain.errors import ExtractError
 from social_downloader.domain.options import OutputAudioFormat, VideoQuality
@@ -21,6 +21,15 @@ class FileMetadata:
     sublanguage: str | None = None
 
 
+type MediaType = Literal["photo", "video", "gif"]
+
+
+@dataclass(frozen=True)
+class MediaItem:
+    type: MediaType
+    url: str
+
+
 @dataclass(frozen=True)
 class ExtractResult:
     url: str
@@ -36,6 +45,7 @@ class ExtractResult:
     needs_proxy: bool = False
     needs_remux: bool = False
     best_audio: OutputAudioFormat | None = None
+    items: tuple[MediaItem, ...] = ()
     headers: Mapping[str, str] = field(default_factory=dict)
 
 

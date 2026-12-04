@@ -20,10 +20,17 @@ from social_downloader.api.schemas import (
     CobaltInfo,
     GitInfo,
     InstanceInfoResponse,
+    PickerItem,
+    PickerResponse,
     RedirectResponse,
     ResponseModel,
 )
-from social_downloader.domain.action import DecideOptions, RedirectPlan, decide
+from social_downloader.domain.action import (
+    DecideOptions,
+    PickerPlan,
+    RedirectPlan,
+    decide,
+)
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor
 from social_downloader.domain.url import SERVICES, Extracted, extract, normalize_url
@@ -41,6 +48,18 @@ def _json(status: int, body: ResponseModel) -> JSONResponse:
     return JSONResponse(
         status_code=status, content=body.model_dump(mode="json", exclude_none=True)
     )
+
+
+def _picker_response(plan: PickerPlan) -> tuple[int, ResponseModel]:
+    if any(entry.processing == "proxy" for entry in plan.entries):
+        return error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
+    items: list[PickerItem] = []
+    for entry in plan.entries:
+        if entry.processing == "gif":
+            items.append(PickerItem(type="video", url=entry.url))
+        else:
+            items.append(PickerItem(type=entry.type, url=entry.url))
+    return 200, PickerResponse(picker=items)
 
 
 def get_http_client(request: Request) -> httpx.AsyncClient:
@@ -91,6 +110,10 @@ def get_resolver(
 
         if isinstance(plan, RedirectPlan):
             return 200, RedirectResponse(url=plan.url, filename=result.filename)
+
+        if isinstance(plan, PickerPlan):
+            return _picker_response(plan)
+
         return error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
 
     return resolver

@@ -1,6 +1,6 @@
 """Integration tests: real client, real extractor, real recorded syndication answers.
 
-4b-2: the media list. 4c: the ExtractResult.
+4b-2: the media list. 4c: the ExtractResult. 5b: the picker result.
 
 Recorded on 2026-12-03 from
 https://cdn.syndication.twimg.com/tweet-result?id=<id>&token=<token> with
@@ -29,7 +29,11 @@ import pytest
 import respx
 
 from social_downloader.domain.errors import ErrorCode, ExtractError
-from social_downloader.domain.extractor import ExtractOptions, ExtractResult
+from social_downloader.domain.extractor import (
+    ExtractOptions,
+    ExtractResult,
+    MediaItem,
+)
 from social_downloader.extractors.twitter import (
     SYNDICATION_URL,
     TOKEN_URL,
@@ -262,9 +266,43 @@ def test_extract_recorded_gif() -> None:
     )
 
 
-def test_extract_recorded_mixed_without_index_for_now() -> None:
-    # Temporary until the picker (Phase 4, item 5): cobalt returns a picker.
-    assert _extract(MIXED_ID) == ExtractError(ErrorCode.FETCH_EMPTY)
+def test_extract_recorded_mixed_is_a_picker() -> None:
+    # cobalt's test "mixed media (image + gif)" expects a picker.
+    video = _variant_urls(MIXED_ID, 0)[950000]  # the higher of 632k, 950k
+    photo = _recorded(MIXED_ID)["mediaDetails"][1]["media_url_https"]
+    first_gif = _variant_urls(MIXED_ID, 2)[0]
+    second_gif = _variant_urls(MIXED_ID, 3)[0]
+    assert _extract(MIXED_ID) == ExtractResult(
+        url="",
+        filename="",
+        audio_filename="",
+        items=(
+            MediaItem(type="video", url=video.removesuffix("?tag=16")),
+            MediaItem(type="photo", url=f"{photo}?name=4096x4096"),
+            MediaItem(type="gif", url=first_gif),
+            MediaItem(type="gif", url=second_gif),
+        ),
+    )
+
+
+def test_extract_recorded_mixed_pinned_urls() -> None:
+    # What the recording looked like, so a re-recording that changes it shows up.
+    result = _extract(MIXED_ID)
+    assert isinstance(result, ExtractResult)
+    assert [item.url for item in result.items] == [
+        # the 950000 bps variant, its ?tag=16 stripped
+        "https://video.twimg.com/amplify_video/1807755992496496640/vid/avc1/484x588/"
+        "U43qK2mXwgYZZph5.mp4",
+        "https://pbs.twimg.com/media/GRZwf0tXUAA2jaZ.jpg?name=4096x4096",
+        "https://video.twimg.com/tweet_video/GRZwf1WaYAAI8HK.mp4",
+        "https://video.twimg.com/tweet_video/GRZwf1YawAAcGwJ.mp4",
+    ]
+
+
+def test_extract_recorded_mixed_out_of_range_index_is_a_picker() -> None:
+    result = _extract(MIXED_ID, index="9")
+    assert isinstance(result, ExtractResult)
+    assert [item.type for item in result.items] == ["video", "photo", "gif", "gif"]
 
 
 def test_extract_recorded_mixed_index_1_is_the_video() -> None:

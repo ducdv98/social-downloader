@@ -1,7 +1,7 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, assert_never
 
-from social_downloader.domain.extractor import ExtractResult
+from social_downloader.domain.extractor import ExtractResult, MediaItem, MediaType
 from social_downloader.domain.options import (
     AudioBitrate,
     AudioFormat,
@@ -10,8 +10,9 @@ from social_downloader.domain.options import (
     OutputAudioFormat,
 )
 
-type Action = Literal["photo", "gif", "audio", "mute", "hls", "video"]
+type Action = Literal["photo", "gif", "audio", "mute", "hls", "video", "picker"]
 type ProcessingType = Literal["proxy", "merge", "remux", "mute", "gif", "audio"]
+type PickerProcessing = Literal["proxy", "gif"]
 
 
 @dataclass(frozen=True)
@@ -51,11 +52,65 @@ class DecideOptions:
     local_processing: LocalProcessing
 
 
-type Plan = RedirectPlan | TunnelPlan | LocalPlan
+@dataclass(frozen=True)
+class PickerEntry:
+    type: MediaType
+    url: str
+    processing: PickerProcessing | None = None  # None means a direct link
+
+
+@dataclass(frozen=True)
+class PickerPlan:
+    entries: tuple[PickerEntry, ...]
+    audio: TunnelPlan | None = None
+
+
+type Plan = RedirectPlan | TunnelPlan | LocalPlan | PickerPlan
 
 _EXTRA_PROCESSING: frozenset[ProcessingType] = frozenset(
     {"merge", "remux", "mute", "gif", "audio"}
 )
+
+
+def _picker_entry(item: MediaItem, *, convert_gif: bool) -> PickerEntry:
+    match item.type:
+        case "photo":
+            return PickerEntry(type="photo", url=item.url)
+        case "video":
+            return PickerEntry(type="video", url=item.url)
+        case "gif":
+            if convert_gif:
+                return PickerEntry(type="gif", url=item.url, processing="gif")
+            return PickerEntry(type="video", url=item.url)
+        case _:
+            assert_never(item.type)
+
+
+def _audio_plan(
+    result: ExtractResult, *, audio_format: AudioFormat, audio_bitrate: AudioBitrate
+) -> TunnelPlan:
+    source = result.audio_url if result.audio_url is not None else result.url
+    processing: ProcessingType
+    fmt: OutputAudioFormat
+    copy: bool
+    if audio_format == "best":
+        if result.best_audio is not None:
+            processing, fmt, copy = "proxy", result.best_audio, False
+        else:
+            processing, fmt, copy = "audio", "m4a", True
+    else:
+        processing, fmt, copy = "audio", audio_format, False
+
+    if result.is_hls:
+        processing = "audio"
+        copy = False
+
+    return TunnelPlan(
+        processing=processing,
+        urls=(source,),
+        is_hls=result.is_hls,
+        audio=AudioSettings(format=fmt, bitrate=audio_bitrate, copy=copy),
+    )
 
 
 def choose_action(
@@ -63,6 +118,8 @@ def choose_action(
 ) -> Action:
     if result.is_photo:
         return "photo"
+    if result.items:
+        return "picker"
     if result.is_gif and convert_gif:
         return "gif"
     if result.is_audio_only:
@@ -82,7 +139,8 @@ def plan_action(
     *,
     audio_format: AudioFormat,
     audio_bitrate: AudioBitrate,
-) -> RedirectPlan | TunnelPlan:
+    convert_gif: bool,
+) -> RedirectPlan | TunnelPlan | PickerPlan:
     match action:
         case "photo":
             return TunnelPlan(processing="proxy", urls=(result.url,))
@@ -111,27 +169,23 @@ def plan_action(
                 return TunnelPlan(processing="proxy", urls=(result.url,))
             return RedirectPlan(url=result.url)
         case "audio":
-            source = result.audio_url if result.audio_url is not None else result.url
-            processing: ProcessingType
-            fmt: OutputAudioFormat
-            copy: bool
-            if audio_format == "best":
-                if result.best_audio is not None:
-                    processing, fmt, copy = "proxy", result.best_audio, False
-                else:
-                    processing, fmt, copy = "audio", "m4a", True
-            else:
-                processing, fmt, copy = "audio", audio_format, False
-
-            if result.is_hls:
-                processing = "audio"
-                copy = False
-
-            return TunnelPlan(
-                processing=processing,
-                urls=(source,),
-                is_hls=result.is_hls,
-                audio=AudioSettings(format=fmt, bitrate=audio_bitrate, copy=copy),
+            return _audio_plan(
+                result, audio_format=audio_format, audio_bitrate=audio_bitrate
+            )
+        case "picker":
+            audio = (
+                _audio_plan(
+                    result, audio_format=audio_format, audio_bitrate=audio_bitrate
+                )
+                if result.is_audio_only
+                else None
+            )
+            return PickerPlan(
+                entries=tuple(
+                    _picker_entry(item, convert_gif=convert_gif)
+                    for item in result.items
+                ),
+                audio=audio,
             )
 
         case _:
@@ -139,13 +193,30 @@ def plan_action(
 
 
 def apply_overrides(
-    plan: RedirectPlan | TunnelPlan,
+    plan: RedirectPlan | TunnelPlan | PickerPlan,
     *,
     always_proxy: bool,
     local_processing: LocalProcessing,
 ) -> Plan:
+    if isinstance(plan, PickerPlan):
+        if always_proxy:
+            return replace(
+                plan,
+                entries=tuple(
+                    replace(
+                        entry,
+                        processing="proxy"
+                        if entry.processing is None
+                        else entry.processing,
+                    )
+                    for entry in plan.entries
+                ),
+            )
+        else:
+            return plan
 
     proxy = always_proxy or local_processing == "forced"
+
     if proxy and isinstance(plan, RedirectPlan):
         plan = TunnelPlan(processing="proxy", urls=(plan.url,))
 
@@ -173,6 +244,7 @@ def decide(result: ExtractResult, options: DecideOptions) -> Plan:
         action,
         audio_format=options.audio_format,
         audio_bitrate=options.audio_bitrate,
+        convert_gif=options.convert_gif,
     )
 
     return apply_overrides(

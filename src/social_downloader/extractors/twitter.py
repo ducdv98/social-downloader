@@ -7,7 +7,7 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from social_downloader.domain.errors import ErrorCode, ExtractError
-from social_downloader.domain.extractor import ExtractOptions, ExtractResult
+from social_downloader.domain.extractor import ExtractOptions, ExtractResult, MediaItem
 from social_downloader.infra.http import GENERIC_USER_AGENT
 
 TOKEN_URL: Final = "https://api.x.com/1.1/guest/activate.json"
@@ -137,6 +137,37 @@ def _file_extension(url: str) -> str | None:
     return pieces[1] if len(pieces) > 1 and pieces[1] else None
 
 
+def _media_item(item: _Media) -> MediaItem | None:
+    match item.type:
+        case "photo":
+            return MediaItem(type="photo", url=item.media_url_https + _PHOTO_SIZE)
+        case "video" | "animated_gif":
+            url = _best_mp4(item.video_info.variants if item.video_info else [])
+            if url is None:
+                return None
+            return MediaItem(
+                type="gif" if item.type == "animated_gif" else "video", url=url
+            )
+        case _:
+            assert_never(item.type)
+
+
+def _picker_result(media: list[_Media]) -> ExtractResult | ExtractError:
+    items: list[MediaItem] = []
+    for item in media:
+        media_item = _media_item(item)
+        if media_item is None:
+            return ExtractError(ErrorCode.FETCH_EMPTY)
+        items.append(media_item)
+
+    return ExtractResult(
+        url="",
+        filename="",
+        audio_filename="",
+        items=tuple(items),
+    )
+
+
 def _media_result(tweet_id: str, item: _Media) -> ExtractResult | ExtractError:
     match item.type:
         case "photo":
@@ -227,6 +258,6 @@ class TwitterExtractor:
 
         media = _select(media, params)
         if len(media) > 1:
-            return ExtractError(ErrorCode.FETCH_EMPTY)  # temporary
+            return _picker_result(media)
 
         return _media_result(twitter_id, media[0])

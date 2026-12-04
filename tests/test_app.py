@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 from collections.abc import Callable, Iterator
 from importlib.metadata import version
@@ -23,7 +24,11 @@ from social_downloader.api.schemas import (
     TunnelResponse,
 )
 from social_downloader.domain.errors import ErrorCode, ExtractError
-from social_downloader.domain.extractor import ExtractOptions, ExtractResult
+from social_downloader.domain.extractor import (
+    ExtractOptions,
+    ExtractResult,
+    MediaItem,
+)
 from social_downloader.domain.url import Extracted
 
 URL = "https://twitter.com/u/status/1"
@@ -861,3 +866,160 @@ def test_resolver_builds_extract_options(
 
     asyncio.run(scenario())
     assert spy.options == [expected]
+
+
+# --- The real resolver with a picker (ADR 0008) -------------------------------------
+#
+# No extractor returns items yet (Twitter comes in 5b), so a fake extractor hands
+# the real resolver a fixed result. The rules until Phase 5 (tunnels):
+#   - no `thumb` and no `audio` (both need a tunnel in cobalt);
+#   - an entry that needs a gif tunnel is sent as a plain video (its mp4);
+#   - an entry that needs a proxy tunnel (alwaysProxy) rejects the whole answer.
+# The JSON is compared exactly, so a stray `thumb: null` would fail the test.
+
+PICKER_VIDEO = "https://cdn.example/v.mp4"
+PICKER_PHOTO = "https://cdn.example/p.jpg"
+PICKER_GIF = "https://cdn.example/g.mp4"
+
+
+class FixedExtractor:
+    """A fake extractor that always returns the same result."""
+
+    def __init__(self, result: ExtractResult) -> None:
+        self.result = result
+
+    async def extract(
+        self, params: dict[str, str], options: ExtractOptions
+    ) -> ExtractResult | ExtractError:
+        return self.result
+
+
+PICKER_RESULT = ExtractResult(
+    url=PICKER_VIDEO,
+    filename="twitter_1.mp4",
+    audio_filename="twitter_1_audio",
+    items=(
+        MediaItem(type="video", url=PICKER_VIDEO),
+        MediaItem(type="photo", url=PICKER_PHOTO),
+        MediaItem(type="gif", url=PICKER_GIF),
+    ),
+)
+
+# The answer for PICKER_RESULT whenever no entry needs a proxy tunnel.
+PICKER_JSON = {
+    "status": "picker",
+    "picker": [
+        {"type": "video", "url": PICKER_VIDEO},
+        {"type": "photo", "url": PICKER_PHOTO},
+        {"type": "video", "url": PICKER_GIF},
+    ],
+}
+
+# (request fields besides url, expected HTTP status, expected JSON response)
+PICKER_RESPONSE_CASES = [
+    pytest.param(
+        {}, 200, PICKER_JSON, id="defaults: the gif is sent as its mp4 (ADR 0008)"
+    ),
+    pytest.param(
+        {"convertGif": False},
+        200,
+        PICKER_JSON,
+        id="convertGif off: a video in cobalt too",
+    ),
+    pytest.param(
+        {"alwaysProxy": True},
+        400,
+        _error("service.tunnel_unsupported"),
+        id="alwaysProxy needs proxy tunnels -> tunnel_unsupported",
+    ),
+    pytest.param(
+        {"localProcessing": "forced"},
+        200,
+        PICKER_JSON,
+        id="localProcessing forced leaves a picker alone",
+    ),
+    pytest.param(
+        {"localProcessing": "preferred"},
+        200,
+        PICKER_JSON,
+        id="localProcessing preferred leaves a picker alone",
+    ),
+    pytest.param(
+        {"downloadMode": "audio"},
+        200,
+        PICKER_JSON,
+        id="picker beats downloadMode audio",
+    ),
+    pytest.param(
+        {"downloadMode": "mute"}, 200, PICKER_JSON, id="picker beats downloadMode mute"
+    ),
+]
+
+
+@pytest.mark.parametrize(("fields", "status", "expected"), PICKER_RESPONSE_CASES)
+def test_resolver_sends_a_picker(
+    use_resolver: UseResolver,
+    fields: dict[str, object],
+    status: int,
+    expected: dict[str, Any],
+) -> None:
+    client = use_resolver(get_resolver({"twitter": FixedExtractor(PICKER_RESULT)}))
+    body = json.dumps({"url": URL, **fields}).encode()
+    response = client.post("/", content=body, headers=JSON)
+    assert response.status_code == status
+    assert response.json() == expected
+
+
+def test_resolver_picker_with_only_photos() -> None:
+    # Called directly: the body is the pydantic model, before JSON.
+    result = ExtractResult(
+        url=PICKER_PHOTO,
+        filename="f.jpg",
+        audio_filename="f_audio",
+        items=(
+            MediaItem(type="photo", url=PICKER_PHOTO),
+            MediaItem(type="photo", url=PICKER_PHOTO + "?2"),
+        ),
+    )
+    resolver = get_resolver({"twitter": FixedExtractor(result)})
+    request = ApiRequest.model_validate({"url": URL})
+
+    async def scenario() -> tuple[int, ResponseModel]:
+        return await resolver(request, Extracted("twitter", {"user": "u", "id": "1"}))
+
+    status, body = asyncio.run(scenario())
+    assert status == 200
+    assert body == PickerResponse(
+        picker=[
+            PickerItem(type="photo", url=PICKER_PHOTO),
+            PickerItem(type="photo", url=PICKER_PHOTO + "?2"),
+        ]
+    )
+
+
+def test_resolver_picker_drops_the_audio_for_now(use_resolver: UseResolver) -> None:
+    # 5c: a picker with a background track (TikTok photos). The plan carries an
+    # audio TunnelPlan, but ADR 0008 leaves `audio` and `audioFilename` out of
+    # the answer until Phase 5 can turn it into a tunnel URL.
+    result = ExtractResult(
+        url="https://cdn.example/music.mp3",
+        filename="",
+        audio_filename="tiktok_u_1_audio",
+        is_audio_only=True,
+        best_audio="mp3",
+        items=(
+            MediaItem(type="photo", url=PICKER_PHOTO),
+            MediaItem(type="photo", url=PICKER_PHOTO + "?2"),
+        ),
+    )
+    client = use_resolver(get_resolver({"twitter": FixedExtractor(result)}))
+    body = json.dumps({"url": URL, "audioFormat": "best"}).encode()
+    response = client.post("/", content=body, headers=JSON)
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "picker",
+        "picker": [
+            {"type": "photo", "url": PICKER_PHOTO},
+            {"type": "photo", "url": PICKER_PHOTO + "?2"},
+        ],
+    }
