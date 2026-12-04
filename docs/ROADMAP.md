@@ -66,7 +66,7 @@ Take one step per session. Tick boxes as you go.
 - [x] Extractor registry (service key → extractor)
 - [x] `decide(result, options) -> Plan`, pure, with a matrix of tests
 - [x] TikTok extractor (page-embedded JSON): 3a service config, 3b video result, 3c cookies/headers, 3d short links, 3e-1 audio, 3e-2 h265, 3e-3 subtitles and 5c photo posts (a picker) done
-- [ ] Twitter extractor (guest token + GraphQL + fallback): 4a guest token, 4b-1 syndication token, 4b-2 syndication media list and 4c one item to a result done (video links redirect end to end), and 5b several items answer a picker; GraphQL `TweetDetail` + retry, cards, HLS subtitles and `needsFixing` are left
+- [x] Twitter extractor through the syndication API: 4a guest token, 4b-1 syndication token, 4b-2 syndication media list, 4c one item to a result, 5b several items answer a picker. GraphQL `TweetDetail` + retry is deferred (it answers 404 anonymously, ADR 0010); cards, HLS subtitles and `needsFixing` stay open (questions 26 and 28)
 - [x] Picker responses (multiple media items): 5a domain and resolver, 5b Twitter, 5c TikTok photo posts with a planned background track; no `thumb` or `audio` in the answer until Phase 5 (ADR 0008)
 - [x] Filename builder: Half A, names that follow the action, carried in the plan (ADR 0009); filename styles (`create-filename.js`) moved to Phase 9
 
@@ -76,8 +76,8 @@ Take one step per session. Tick boxes as you go.
 **Concepts:** HMAC, AES-GCM, constant-time comparison, TTL stores, Redis, `StreamingResponse`, backpressure.
 **Reference:** `api/src/stream/manage.js`, `stream/proxy.js`, `misc/crypto.js`, `security/secrets.js`, `store/`.
 
-- [ ] `Store` Protocol with memory and Redis implementations
-- [ ] Crypto helpers: AES-GCM encrypt/decrypt, HMAC sign/verify (`compare_digest`)
+- [x] `Store` Protocol with memory and Redis implementations
+- [x] Crypto helpers: AES-GCM encrypt/decrypt, HMAC sign/verify (`compare_digest`) (ADR 0011)
 - [ ] `create_tunnel` and `verify_tunnel` with tests for tampering, expiry and missing entries
 - [ ] `GET /tunnel` proxy streaming with the required upstream headers
 - [ ] Client disconnect cancels the upstream request
