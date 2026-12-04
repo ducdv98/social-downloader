@@ -65,9 +65,9 @@ Take one step per session. Tick boxes as you go.
 
 - [x] Extractor registry (service key → extractor)
 - [x] `decide(result, options) -> Plan`, pure, with a matrix of tests
-- [ ] TikTok extractor (page-embedded JSON): 3a service config, 3b video result, 3c cookies/headers, 3d short links, 3e-1 audio, 3e-2 h265 and 3e-3 subtitles done; only photo posts are left, and they wait for the picker (their audio already works)
-- [ ] Twitter extractor (guest token + GraphQL + fallback): 4a guest token, 4b-1 syndication token, 4b-2 syndication media list and 4c one item to a result done (video links redirect end to end); GraphQL `TweetDetail` + retry, cards, HLS subtitles and `needsFixing` are left, and several items wait for the picker
-- [ ] Picker responses (multiple media items)
+- [x] TikTok extractor (page-embedded JSON): 3a service config, 3b video result, 3c cookies/headers, 3d short links, 3e-1 audio, 3e-2 h265, 3e-3 subtitles and 5c photo posts (a picker) done
+- [ ] Twitter extractor (guest token + GraphQL + fallback): 4a guest token, 4b-1 syndication token, 4b-2 syndication media list and 4c one item to a result done (video links redirect end to end), and 5b several items answer a picker; GraphQL `TweetDetail` + retry, cards, HLS subtitles and `needsFixing` are left
+- [x] Picker responses (multiple media items): 5a domain and resolver, 5b Twitter, 5c TikTok photo posts with a planned background track; no `thumb` or `audio` in the answer until Phase 5 (ADR 0008)
 - [ ] Filename builder
 
 ## Phase 5: Tunnels

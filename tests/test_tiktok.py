@@ -1,9 +1,9 @@
 """extractors/tiktok.py with hand-made pages.
 
 3b: the video result, 3c: cookies, 3d: short links, 3e-1: audio, 3e-2: h265,
-3e-3: subtitles.
+3e-3: subtitles, 5c: photo posts become a picker.
 
-cobalt: api/src/processing/services/tiktok.js, lines 9-123 and 162-172;
+cobalt: api/src/processing/services/tiktok.js, lines 9-172;
 api/src/processing/cookie/manager.js, lines 145-156 (updateCookie).
 The recorded pages are in test_tiktok_recorded.py.
 """
@@ -23,6 +23,7 @@ from social_downloader.domain.extractor import (
     Extractor,
     ExtractResult,
     FileMetadata,
+    MediaItem,
 )
 from social_downloader.domain.options import OutputAudioFormat
 from social_downloader.extractors.tiktok import PAGE_URL, SHORT_URL, TikTokExtractor
@@ -349,17 +350,23 @@ FAILURE_CASES = [
         id="9 no author",
     ),
     pytest.param(_text(_found(_item(author=None))), _EMPTY, id="9 author null"),
-    # step 10: photo post. Temporary until the picker (Phase 4, item 5). playAddr
-    # is set here, so only the imagePost check can produce this error.
+    # step 10: a photo post with no usable image (5c, _photo_items). playAddr is
+    # set here, so only the image check can produce this error. Deviation:
+    # cobalt sends {"type": "photo"} without a url, or an empty picker.
     pytest.param(
         _text(_found(_item(imagePost={"images": [{"imageURL": {"urlList": []}}]}))),
         _EMPTY,
-        id="10 photo post (temporary)",
+        id="10 photo without a .jpeg? url",
     ),
     pytest.param(
         _text(_found(_item(imagePost={}))),
         _EMPTY,
-        id="10 empty imagePost still means photo post",
+        id="10 empty imagePost still means photo post (no images)",
+    ),
+    pytest.param(
+        _text(_found(_item(imagePost={"images": []}))),
+        _EMPTY,
+        id="10 photo post with an empty images list",
     ),
     # step 11: no playAddr (cobalt's last line, 172)
     pytest.param(
@@ -400,7 +407,15 @@ MUSIC = (
 MUSIC_NO_MARKER = "https://sf16-ies-music.tiktokcdn.com/obj/7070284727403481899.mp3"
 AUDIO_MP4 = "https://v16-webapp-prime.tiktok.com/video/tos/m4a/?mime_type=audio_mp4"
 PLAY_MP3 = "https://v16-webapp-prime.tiktok.com/video/tos/x/?mime_type=audio_mpeg"
-_PHOTO: dict[str, Any] = {"images": [{"imageURL": {"urlList": []}}]}
+# Two CDN mirrors of one slideshow image, the shape of the real photo page.
+IMG_A = (
+    "https://p16-common-sign.tiktokcdn.com/tos-maliva-i-photomode-us/"
+    "aaa~tplv-photomode-image.jpeg?dr=1455"
+)
+IMG_A_MIRROR = IMG_A.replace("p16-", "p19-")
+IMG_B = IMG_A.replace("aaa", "bbb")
+IMG_WEBP = IMG_A.replace(".jpeg?", ".webp?")
+_PHOTO: dict[str, Any] = {"images": [{"imageURL": {"urlList": [IMG_A]}}]}
 
 
 def _audio(
@@ -425,15 +440,23 @@ def _without(key: str, **overrides: Any) -> dict[str, Any]:
 
 # (page, audio, full_audio, expected)
 AUDIO_CASES = [
-    # step 2: a photo post outside audio mode is still the temporary error
+    # step 2: a photo post outside audio mode is a picker (5c), and full_audio
+    # still chooses its background track
     pytest.param(
         _found(
             _item(imagePost=_PHOTO, video={"playAddr": ""}, music={"playUrl": MUSIC})
         ),
         False,
         True,
-        _EMPTY,
-        id="2 photo post, full_audio but not audio mode (temporary)",
+        ExtractResult(
+            url=MUSIC,
+            filename="",
+            audio_filename=f"tiktok_fatfatmillycat_{POST_ID}_audio_original",
+            is_audio_only=True,
+            best_audio="mp3",
+            items=(MediaItem(type="photo", url=IMG_A),),
+        ),
+        id="2 photo post, full_audio but not audio mode -> picker with music",
     ),
     # step 3: not audio mode means the video, whatever full_audio says
     pytest.param(
@@ -1161,3 +1184,179 @@ def test_short_link_network_error_is_fetch_fail(
     result, urls = _run_short(_raise(error))
     assert result == _FAIL
     assert urls == [SHORT]
+
+
+# --- Photo posts (5c) -------------------------------------------------------------
+#
+# cobalt lines 88-100 and 124-158. A photo post takes the audio branch even
+# outside audio mode: the background track is playAddr, or music.playUrl with
+# tiktokFullAudio or when playAddr is empty (then "_original"). Outside audio
+# mode the result is a picker: one photo per image, the first URL in urlList
+# that contains ".jpeg?". The port's differences:
+#   - an empty audio URL is not an error here: the photos still go out, with
+#     is_audio_only=False so the decider plans no audio (the real photo page has
+#     no audio for an anonymous visitor, open question 21);
+#   - filename is "" (open question 30).
+
+BASE = f"tiktok_fatfatmillycat_{POST_ID}"
+
+
+def _photo_page(*url_lists: list[str], play: str = "", music: str = "") -> str:
+    images = [{"imageURL": {"urlList": urls}} for urls in url_lists]
+    return _found(
+        _item(
+            imagePost={"images": images},
+            video={"playAddr": play},
+            music={"playUrl": music},
+        )
+    )
+
+
+def _picker(
+    *urls: str,
+    audio: str = "",
+    original: bool = True,
+    best: OutputAudioFormat | None = None,
+) -> ExtractResult:
+    return ExtractResult(
+        url=audio,
+        filename="",
+        audio_filename=f"{BASE}_audio_original" if original else f"{BASE}_audio",
+        is_audio_only=audio != "",
+        best_audio=best,
+        items=tuple(MediaItem(type="photo", url=url) for url in urls),
+    )
+
+
+# (page, full_audio, expected)
+PHOTO_CASES = [
+    # --- the photos
+    pytest.param(
+        _photo_page([IMG_A, IMG_A_MIRROR], [IMG_B]),
+        False,
+        _picker(IMG_A, IMG_B),
+        id="one photo per image, in order",
+    ),
+    pytest.param(
+        _photo_page([IMG_WEBP, IMG_A_MIRROR, IMG_A]),
+        False,
+        _picker(IMG_A_MIRROR),
+        id="the first .jpeg? url wins, not the first url",
+    ),
+    pytest.param(
+        _photo_page([IMG_A]),
+        False,
+        _picker(IMG_A),
+        id="a single image is still a picker",
+    ),
+    pytest.param(
+        _photo_page([IMG_A], [IMG_WEBP]),
+        False,
+        _EMPTY,
+        id="one image without a .jpeg? url -> fetch.empty (deviation)",
+    ),
+    pytest.param(
+        _photo_page([IMG_A], []),
+        False,
+        _EMPTY,
+        id="one image with an empty urlList -> fetch.empty",
+    ),
+    # --- the background track (the same choice as in audio mode)
+    pytest.param(
+        _photo_page([IMG_A]),
+        False,
+        _picker(IMG_A),
+        id="no playAddr, no music -> no audio, still a picker",
+    ),
+    pytest.param(
+        _photo_page([IMG_A], play=PLAY),
+        False,
+        _picker(IMG_A, audio=PLAY, original=False),
+        id="playAddr is the track",
+    ),
+    pytest.param(
+        _photo_page([IMG_A], play=PLAY_MP3),
+        False,
+        _picker(IMG_A, audio=PLAY_MP3, original=False, best="mp3"),
+        id="mp3 marker in playAddr -> best_audio mp3",
+    ),
+    pytest.param(
+        _photo_page([IMG_A], music=MUSIC),
+        False,
+        _picker(IMG_A, audio=MUSIC, best="mp3"),
+        id="no playAddr -> music, _original",
+    ),
+    pytest.param(
+        _photo_page([IMG_A], play=PLAY, music=MUSIC),
+        True,
+        _picker(IMG_A, audio=MUSIC, best="mp3"),
+        id="full_audio -> music over playAddr",
+    ),
+    pytest.param(
+        _photo_page([IMG_A], play=PLAY_MP3, music=""),
+        True,
+        _picker(IMG_A),
+        id="full_audio with empty music -> no audio, still a picker",
+    ),
+    pytest.param(
+        _photo_page([IMG_A], music=MUSIC_NO_MARKER),
+        False,
+        _picker(IMG_A, audio=MUSIC_NO_MARKER),
+        id="music without the marker -> no hint",
+    ),
+]
+
+
+@pytest.mark.parametrize(("page", "full_audio", "expected"), PHOTO_CASES)
+def test_photo_post(
+    page: str, full_audio: bool, expected: ExtractResult | ExtractError
+) -> None:
+    assert _run(_text(page), full_audio=full_audio) == expected
+
+
+def test_photo_post_url_with_escaped_slashes() -> None:
+    page = _found(_item(imagePost=_PHOTO, video={"playAddr": ""}), escape_slashes=True)
+    assert _run(_text(page)) == _picker(IMG_A)
+
+
+def test_photo_post_in_audio_mode_is_still_the_audio_result() -> None:
+    # cobalt line 124 comes before the picker: audio mode wins, no items (3e-1).
+    page = _photo_page([IMG_A], music=MUSIC)
+    assert _run(_text(page), audio=True) == _audio(MUSIC, original=True, best="mp3")
+
+
+def test_photo_post_never_has_subtitles() -> None:
+    page = _photo_page([IMG_A], play=PLAY)
+    result = _run(_text(page), subtitle_lang="en")
+    assert isinstance(result, ExtractResult)
+    assert result.subtitles_url is None
+    assert result.metadata == FileMetadata()
+
+
+def test_photo_post_sets_no_video_hints() -> None:
+    result = _run(_text(_photo_page([IMG_A], play=PLAY)))
+    assert isinstance(result, ExtractResult)
+    assert not result.needs_proxy
+    assert not result.is_photo  # is_photo would beat the picker in choose_action
+
+
+def test_photo_post_keeps_the_cookie_header() -> None:
+    # cobalt returns headers: { cookie } with the picker too (line 156): the
+    # audio tunnel will need it in Phase 5.
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers=[("set-cookie", "tt_chain_token=abc; Path=/")],
+            text=_photo_page([IMG_A], play=PLAY),
+        )
+
+    assert _run(answer) == dataclasses.replace(
+        _picker(IMG_A, audio=PLAY, original=False),
+        headers={"cookie": "tt_chain_token=abc"},
+    )
+
+
+def test_video_post_has_no_items() -> None:
+    result = _run(_text(_found(_item())))
+    assert isinstance(result, ExtractResult)
+    assert result.items == ()

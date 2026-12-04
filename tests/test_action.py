@@ -8,15 +8,18 @@ from social_downloader.domain.action import (
     AudioSettings,
     DecideOptions,
     LocalPlan,
+    PickerEntry,
+    PickerPlan,
     Plan,
     RedirectPlan,
     TunnelPlan,
+    _picker_entry,
     apply_overrides,
     choose_action,
     decide,
     plan_action,
 )
-from social_downloader.domain.extractor import ExtractResult
+from social_downloader.domain.extractor import ExtractResult, MediaItem
 from social_downloader.domain.options import (
     AudioBitrate,
     AudioFormat,
@@ -28,6 +31,15 @@ from social_downloader.domain.options import (
 VIDEO = "https://cdn.example/v.mp4"
 AUDIO = "https://cdn.example/a.m4a"
 SUBS = "https://cdn.example/s.vtt"
+PHOTO = "https://cdn.example/p.jpg"
+GIF = "https://cdn.example/g.mp4"
+
+# A post with three media items, in the order the extractor found them.
+ITEMS = (
+    MediaItem(type="video", url=VIDEO),
+    MediaItem(type="photo", url=PHOTO),
+    MediaItem(type="gif", url=GIF),
+)
 
 
 def _result(
@@ -41,6 +53,7 @@ def _result(
     needs_proxy: bool = False,
     needs_remux: bool = False,
     best_audio: OutputAudioFormat | None = None,
+    items: tuple[MediaItem, ...] = (),
 ) -> ExtractResult:
     """An ExtractResult with dummy url/filenames and only the given fields set."""
     return ExtractResult(
@@ -56,6 +69,7 @@ def _result(
         needs_proxy=needs_proxy,
         needs_remux=needs_remux,
         best_audio=best_audio,
+        items=items,
     )
 
 
@@ -74,6 +88,11 @@ def test_new_flags_default_to_false() -> None:
     assert result.needs_proxy is False
     assert result.needs_remux is False
     assert result.best_audio is None
+
+
+def test_items_default_to_empty() -> None:
+    # A plain tuple, so the default is shared safely (no default_factory needed).
+    assert _result().items == ()
 
 
 # --- choose_action: the priority chain ----------------------------------------------
@@ -170,6 +189,32 @@ ACTION_CASES = [
         "audio",
         id="gif, convert off, audio-only media -> audio",
     ),
+    # --- picker: second place, right after photo (match-action.js lines 42-43)
+    pytest.param({"items": ITEMS}, True, "auto", "picker", id="items -> picker"),
+    pytest.param(
+        {"items": ITEMS, "is_photo": True},
+        True,
+        "auto",
+        "photo",
+        id="photo beats picker",
+    ),
+    pytest.param(
+        {"items": ITEMS, "is_gif": True}, True, "auto", "picker", id="picker beats gif"
+    ),
+    pytest.param(
+        {"items": ITEMS, "is_audio_only": True},
+        True,
+        "auto",
+        "picker",
+        id="picker beats audio-only media",
+    ),
+    pytest.param({"items": ITEMS}, True, "audio", "picker", id="picker beats audio"),
+    pytest.param({"items": ITEMS}, True, "mute", "picker", id="picker beats mute"),
+    pytest.param(
+        {"items": ITEMS, "is_hls": True}, True, "auto", "picker", id="picker beats hls"
+    ),
+    # JS `[]` is truthy, Python `()` is falsy: an empty tuple means "no picker".
+    pytest.param({"items": ()}, True, "auto", "video", id="empty items -> no picker"),
 ]
 
 
@@ -237,10 +282,13 @@ def test_local_plan_has_no_audio_settings_by_default() -> None:
             "always_proxy",
             id="decide options",
         ),
+        pytest.param(MediaItem(type="photo", url=PHOTO), "url", id="media item"),
+        pytest.param(PickerEntry(type="photo", url=PHOTO), "processing", id="entry"),
+        pytest.param(PickerPlan(entries=()), "entries", id="picker"),
     ],
 )
 def test_plans_are_frozen(
-    plan: Plan | AudioSettings | DecideOptions, field: str
+    plan: Plan | AudioSettings | DecideOptions | MediaItem | PickerEntry, field: str
 ) -> None:
     with pytest.raises(FrozenInstanceError):
         setattr(plan, field, "changed")
@@ -380,7 +428,11 @@ PLAN_CASES = [
 def test_plan_action(fields: dict[str, Any], action: Action, expected: Plan) -> None:
     # The audio options only matter for "audio"; any valid value works here.
     plan = plan_action(
-        _result(**fields), action, audio_format="mp3", audio_bitrate="128"
+        _result(**fields),
+        action,
+        audio_format="mp3",
+        audio_bitrate="128",
+        convert_gif=True,
     )
     assert plan == expected
 
@@ -591,6 +643,7 @@ def test_plan_audio(
         "audio",
         audio_format=audio_format,
         audio_bitrate=audio_bitrate,
+        convert_gif=True,
     )
     assert plan == expected
 
@@ -666,8 +719,139 @@ def test_choose_then_plan(
     result = _result(**fields)
     action = choose_action(result, convert_gif=convert_gif, download_mode=download_mode)
     # "best" so the audio rows exercise the hint path.
-    plan = plan_action(result, action, audio_format="best", audio_bitrate="128")
+    plan = plan_action(
+        result,
+        action,
+        audio_format="best",
+        audio_bitrate="128",
+        convert_gif=convert_gif,
+    )
     assert plan == expected
+
+
+# --- _picker_entry: one source item -> one picker entry -----------------------------
+#
+# cobalt: twitter.js lines 330-366 (the `default:` branch, several items).
+#   - A photo stays a photo, a video stays a video, both as direct links.
+#   - A GIF is a "gif" entry that needs a gif tunnel when convertGif is on,
+#     and a plain "video" entry (its mp4) when it's off.
+# The extractor reports what it saw (MediaItem); the decider chooses what to send
+# (PickerEntry), because only the decider knows convert_gif.
+
+# (source item, convert_gif, expected entry)
+PICKER_ENTRY_CASES = [
+    pytest.param(
+        MediaItem(type="photo", url=PHOTO),
+        True,
+        PickerEntry(type="photo", url=PHOTO),
+        id="photo, convert on -> direct photo",
+    ),
+    pytest.param(
+        MediaItem(type="photo", url=PHOTO),
+        False,
+        PickerEntry(type="photo", url=PHOTO),
+        id="photo, convert off -> direct photo",
+    ),
+    pytest.param(
+        MediaItem(type="video", url=VIDEO),
+        True,
+        PickerEntry(type="video", url=VIDEO),
+        id="video, convert on -> direct video",
+    ),
+    pytest.param(
+        MediaItem(type="video", url=VIDEO),
+        False,
+        PickerEntry(type="video", url=VIDEO),
+        id="video, convert off -> direct video",
+    ),
+    pytest.param(
+        MediaItem(type="gif", url=GIF),
+        True,
+        PickerEntry(type="gif", url=GIF, processing="gif"),
+        id="gif, convert on -> gif entry that needs a gif tunnel",
+    ),
+    pytest.param(
+        MediaItem(type="gif", url=GIF),
+        False,
+        PickerEntry(type="video", url=GIF),
+        id="gif, convert off -> direct video",
+    ),
+]
+
+
+@pytest.mark.parametrize(("item", "convert_gif", "expected"), PICKER_ENTRY_CASES)
+def test_picker_entry(
+    item: MediaItem, convert_gif: bool, expected: PickerEntry
+) -> None:
+    assert _picker_entry(item, convert_gif=convert_gif) == expected
+
+
+def test_picker_entry_is_direct_by_default() -> None:
+    assert PickerEntry(type="photo", url=PHOTO).processing is None
+
+
+def test_picker_entry_convert_gif_is_keyword_only() -> None:
+    call: Any = _picker_entry
+    with pytest.raises(TypeError):
+        call(MediaItem(type="gif", url=GIF), True)
+
+
+# --- plan_action: the picker plan ---------------------------------------------------
+
+# What ITEMS becomes with the default convert_gif=True ...
+PICKER = PickerPlan(
+    entries=(
+        PickerEntry(type="video", url=VIDEO),
+        PickerEntry(type="photo", url=PHOTO),
+        PickerEntry(type="gif", url=GIF, processing="gif"),
+    )
+)
+# ... and with convert_gif=False.
+PICKER_NO_CONVERT = PickerPlan(
+    entries=(
+        PickerEntry(type="video", url=VIDEO),
+        PickerEntry(type="photo", url=PHOTO),
+        PickerEntry(type="video", url=GIF),
+    )
+)
+
+
+@pytest.mark.parametrize(
+    ("convert_gif", "expected"),
+    [
+        pytest.param(True, PICKER, id="convert on"),
+        pytest.param(False, PICKER_NO_CONVERT, id="convert off"),
+    ],
+)
+def test_plan_picker(convert_gif: bool, expected: PickerPlan) -> None:
+    # One entry per item, in the extractor's order.
+    plan = plan_action(
+        _result(items=ITEMS),
+        "picker",
+        audio_format="mp3",
+        audio_bitrate="128",
+        convert_gif=convert_gif,
+    )
+    assert plan == expected
+
+
+def test_plan_picker_keeps_a_single_item() -> None:
+    # The decider doesn't care how many items there are; the extractor decides
+    # when a post is a picker.
+    plan = plan_action(
+        _result(items=(MediaItem(type="photo", url=PHOTO),)),
+        "picker",
+        audio_format="mp3",
+        audio_bitrate="128",
+        convert_gif=True,
+    )
+    assert plan == PickerPlan(entries=(PickerEntry(type="photo", url=PHOTO),))
+
+
+def test_plan_action_convert_gif_is_keyword_only() -> None:
+    call: Any = plan_action
+    with pytest.raises(TypeError):
+        call(_result(items=ITEMS), "picker", "mp3", "128", True)
 
 
 # --- apply_overrides: alwaysProxy and localProcessing -------------------------------
@@ -799,6 +983,202 @@ def test_apply_overrides_options_are_keyword_only() -> None:
         call(REDIRECT, True, "forced")
 
 
+# --- apply_overrides: pickers ------------------------------------------------------
+#
+# cobalt:
+#   - alwaysProxy makes the extractor proxy every picker URL (twitter.js lines
+#     336 and 357, tiktok.js line 139), except a GIF that is already a gif tunnel
+#     (twitter.js lines 353-358: the gif branch comes first).
+#   - localProcessing never touches a picker: match-action.js line 255 skips
+#     pickers, and `forced` turns on alwaysProxy only for matchAction (match.js
+#     line 332), not for the extractor that builds the picker URLs.
+
+PICKER_PROXIED = PickerPlan(
+    entries=(
+        PickerEntry(type="video", url=VIDEO, processing="proxy"),
+        PickerEntry(type="photo", url=PHOTO, processing="proxy"),
+        PickerEntry(type="gif", url=GIF, processing="gif"),
+    )
+)
+
+# (input plan, always_proxy, local_processing, expected)
+PICKER_OVERRIDE_CASES = [
+    pytest.param(PICKER, False, "disabled", PICKER, id="no overrides -> unchanged"),
+    pytest.param(
+        PICKER, True, "disabled", PICKER_PROXIED, id="always_proxy -> proxy, gif kept"
+    ),
+    pytest.param(
+        PICKER_NO_CONVERT,
+        True,
+        "disabled",
+        PickerPlan(
+            entries=(
+                PickerEntry(type="video", url=VIDEO, processing="proxy"),
+                PickerEntry(type="photo", url=PHOTO, processing="proxy"),
+                PickerEntry(type="video", url=GIF, processing="proxy"),
+            )
+        ),
+        id="always_proxy, convert off -> every entry proxied",
+    ),
+    pytest.param(PICKER, False, "forced", PICKER, id="forced -> unchanged"),
+    pytest.param(PICKER, False, "preferred", PICKER, id="preferred -> unchanged"),
+    pytest.param(
+        PICKER, True, "forced", PICKER_PROXIED, id="always_proxy + forced -> proxied"
+    ),
+    pytest.param(
+        PICKER,
+        True,
+        "preferred",
+        PICKER_PROXIED,
+        id="always_proxy + preferred -> proxied",
+    ),
+    pytest.param(
+        PICKER_PROXIED,
+        True,
+        "disabled",
+        PICKER_PROXIED,
+        id="already proxied -> unchanged",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("plan", "always_proxy", "local_processing", "expected"), PICKER_OVERRIDE_CASES
+)
+def test_apply_overrides_picker(
+    plan: PickerPlan,
+    always_proxy: bool,
+    local_processing: LocalProcessing,
+    expected: PickerPlan,
+) -> None:
+    result = apply_overrides(
+        plan, always_proxy=always_proxy, local_processing=local_processing
+    )
+    assert result == expected
+
+
+def test_apply_overrides_picker_returns_a_new_plan() -> None:
+    # Frozen dataclasses can't change; the override must build a new plan
+    # and leave the input as it was.
+    apply_overrides(PICKER, always_proxy=True, local_processing="disabled")
+    assert PICKER.entries[0].processing is None
+
+
+# --- plan_action and apply_overrides: the picker's audio (5c) ----------------------
+#
+# cobalt: match-action.js lines 108-123 (`case "tiktok"`): the picker's `urls`
+# becomes an audio tunnel, "proxy" + mp3 when the service serves mp3 and the
+# user asked for "best", otherwise "audio" at the requested format. ADR 0006: no
+# service name here; the hint is is_audio_only on a result with items, and the
+# rules are the single audio action's (_audio_plan).
+# Deviation: "best" without the mp3 hint copies into m4a, like the audio action;
+# cobalt's picker passes "best" itself to the tunnel.
+
+
+def test_picker_plan_has_no_audio_by_default() -> None:
+    assert PickerPlan(entries=()).audio is None
+
+
+# (fields on the result besides items, audio_format, expected audio plan)
+PICKER_AUDIO_CASES = [
+    pytest.param({}, "mp3", None, id="no is_audio_only -> no audio"),
+    pytest.param({"best_audio": "mp3"}, "best", None, id="a hint alone is not audio"),
+    pytest.param(
+        {"is_audio_only": True},
+        "mp3",
+        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("mp3", copy=False)),
+        id="mp3 requested -> re-encode",
+    ),
+    pytest.param(
+        {"is_audio_only": True, "best_audio": "mp3"},
+        "best",
+        TunnelPlan(processing="proxy", urls=(VIDEO,), audio=_audio("mp3", copy=False)),
+        id="best + mp3 hint -> proxy the mp3",
+    ),
+    pytest.param(
+        {"is_audio_only": True, "best_audio": "mp3"},
+        "opus",
+        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("opus", copy=False)),
+        id="mp3 hint, opus requested -> re-encode",
+    ),
+    pytest.param(
+        {"is_audio_only": True},
+        "best",
+        TunnelPlan(processing="audio", urls=(VIDEO,), audio=_audio("m4a", copy=True)),
+        id="best without hint -> copy into m4a (deviation)",
+    ),
+]
+
+
+@pytest.mark.parametrize(("fields", "audio_format", "expected"), PICKER_AUDIO_CASES)
+def test_plan_picker_audio(
+    fields: dict[str, Any], audio_format: AudioFormat, expected: TunnelPlan | None
+) -> None:
+    plan = plan_action(
+        _result(items=ITEMS, **fields),
+        "picker",
+        audio_format=audio_format,
+        audio_bitrate="128",
+        convert_gif=True,
+    )
+    # the entries don't depend on the audio
+    assert plan == replace(PICKER, audio=expected)
+
+
+@pytest.mark.parametrize("audio_format", ["best", "mp3", "ogg", "wav", "opus"])
+@pytest.mark.parametrize("best_audio", [None, "mp3"])
+def test_picker_audio_is_the_audio_action(
+    audio_format: AudioFormat, best_audio: OutputAudioFormat | None
+) -> None:
+    # The same rules, not a copy of them: both come from _audio_plan.
+    result = _result(items=ITEMS, is_audio_only=True, best_audio=best_audio)
+    picker = plan_action(
+        result,
+        "picker",
+        audio_format=audio_format,
+        audio_bitrate="320",
+        convert_gif=True,
+    )
+    audio = plan_action(
+        result,
+        "audio",
+        audio_format=audio_format,
+        audio_bitrate="320",
+        convert_gif=True,
+    )
+    assert isinstance(picker, PickerPlan)
+    assert picker.audio == audio
+
+
+@pytest.mark.parametrize(
+    ("always_proxy", "local_processing"),
+    [
+        pytest.param(False, "disabled", id="no overrides"),
+        pytest.param(True, "disabled", id="always_proxy"),
+        pytest.param(False, "forced", id="forced"),
+        pytest.param(True, "preferred", id="always_proxy + preferred"),
+    ],
+)
+def test_apply_overrides_keeps_the_picker_audio(
+    always_proxy: bool, local_processing: LocalProcessing
+) -> None:
+    # Rebuilding the plan with PickerPlan(entries=...) would drop audio silently;
+    # replace(plan, entries=...) keeps it. The audio is already a tunnel, so
+    # alwaysProxy doesn't change it.
+    plan = replace(PICKER, audio=AUDIO_TUNNEL)
+    result = apply_overrides(
+        plan, always_proxy=always_proxy, local_processing=local_processing
+    )
+    assert isinstance(result, PickerPlan)
+    assert result.audio == AUDIO_TUNNEL
+
+
+def test_apply_overrides_proxies_entries_and_keeps_audio() -> None:
+    plan = replace(PICKER, audio=AUDIO_TUNNEL)
+    result = apply_overrides(plan, always_proxy=True, local_processing="disabled")
+    assert result == replace(PICKER_PROXIED, audio=AUDIO_TUNNEL)
+
+
 # --- decide: the three steps in a row -----------------------------------------------
 #
 # cobalt: match.js computes the mode flags (lines 50-52) and alwaysProxy (line 332),
@@ -864,6 +1244,56 @@ DECIDE_CASES = [
         {"local_processing": "forced"},
         LocalPlan(processing="proxy", urls=(VIDEO,)),
         id="local_processing reaches apply_overrides (forced)",
+    ),
+    # --- pickers
+    pytest.param({"items": ITEMS}, {}, PICKER, id="items -> picker"),
+    pytest.param(
+        {"items": ITEMS},
+        {"convert_gif": False},
+        PICKER_NO_CONVERT,
+        id="convert_gif reaches plan_action (picker)",
+    ),
+    pytest.param(
+        {"items": ITEMS},
+        {"always_proxy": True},
+        PICKER_PROXIED,
+        id="always_proxy reaches apply_overrides (picker)",
+    ),
+    pytest.param(
+        {"items": ITEMS},
+        {"local_processing": "forced"},
+        PICKER,
+        id="forced leaves a picker alone",
+    ),
+    pytest.param(
+        {"items": ITEMS},
+        {"download_mode": "audio"},
+        PICKER,
+        id="picker beats download_mode audio",
+    ),
+    pytest.param(
+        {"items": ITEMS, "is_audio_only": True, "best_audio": "mp3"},
+        {"audio_format": "best"},
+        replace(
+            PICKER,
+            audio=TunnelPlan(
+                processing="proxy", urls=(VIDEO,), audio=_audio("mp3", copy=False)
+            ),
+        ),
+        id="audio_format reaches the picker audio",
+    ),
+    pytest.param(
+        {"items": ITEMS, "is_audio_only": True},
+        {"audio_bitrate": "320"},
+        replace(
+            PICKER,
+            audio=TunnelPlan(
+                processing="audio",
+                urls=(VIDEO,),
+                audio=_audio("mp3", copy=False, bitrate="320"),
+            ),
+        ),
+        id="audio_bitrate reaches the picker audio",
     ),
 ]
 
