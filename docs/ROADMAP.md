@@ -68,7 +68,7 @@ Take one step per session. Tick boxes as you go.
 - [x] TikTok extractor (page-embedded JSON): 3a service config, 3b video result, 3c cookies/headers, 3d short links, 3e-1 audio, 3e-2 h265, 3e-3 subtitles and 5c photo posts (a picker) done
 - [ ] Twitter extractor (guest token + GraphQL + fallback): 4a guest token, 4b-1 syndication token, 4b-2 syndication media list and 4c one item to a result done (video links redirect end to end), and 5b several items answer a picker; GraphQL `TweetDetail` + retry, cards, HLS subtitles and `needsFixing` are left
 - [x] Picker responses (multiple media items): 5a domain and resolver, 5b Twitter, 5c TikTok photo posts with a planned background track; no `thumb` or `audio` in the answer until Phase 5 (ADR 0008)
-- [ ] Filename builder
+- [x] Filename builder: Half A, names that follow the action, carried in the plan (ADR 0009); filename styles (`create-filename.js`) moved to Phase 9
 
 ## Phase 5: Tunnels
 
@@ -126,5 +126,6 @@ Take one step per session. Tick boxes as you go.
 - [ ] Instagram
 - [ ] Reddit (OAuth, separate audio track → merge)
 - [ ] YouTube (via a library such as `yt-dlp` internals or `pytubefix`; research first)
+- [ ] Filename styles (`filenameStyle`, `filenameAttributes`, cobalt `create-filename.js`) with the first service that sets attributes (ADR 0009)
 - [ ] HLS support
 - [ ] Live test suite run on a schedule
