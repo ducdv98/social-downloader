@@ -115,10 +115,10 @@ def test_no_usable_file_gives_fetch_fail_with_service(client: TestClient) -> Non
 
 
 def test_service_without_extractor(client: TestClient) -> None:
-    # twitter links route (Phase 1) but no twitter extractor exists yet.
+    # youtube links route (Phase 1) but no youtube extractor exists yet.
     # respx with no routes: any request to the internet would fail the test.
     with respx.mock:
-        response = _post(client, url="https://twitter.com/u/status/1")
+        response = _post(client, url="https://youtube.com/watch?v=dQw4w9WgXcQ")
     assert response.status_code == 400
     assert response.json() == _error("service.unsupported")
 
@@ -202,3 +202,139 @@ def test_tiktok_full_audio_reaches_the_extractor(
         response = _post(client, url=TIKTOK_LINK, **options)
     assert response.status_code == 400
     assert response.json() == _error(code)
+
+
+# --- Twitter: end to end on the recorded syndication answers (4c) ----------------
+
+TWITTER_FIXTURES = Path(__file__).parent / "fixtures" / "twitter"
+TWITTER_TOKEN_URL = "https://api.x.com/1.1/guest/activate.json"
+TWITTER_SYNDICATION_URL = "https://cdn.syndication.twimg.com/tweet-result"
+
+
+def _post_tweet(
+    client: TestClient, link: str, tweet_id: str, **options: object
+) -> httpx.Response:
+    body = (TWITTER_FIXTURES / f"syndication-{tweet_id}.json").read_bytes()
+    with respx.mock(assert_all_called=True) as router:
+        router.post(TWITTER_TOKEN_URL).mock(
+            return_value=httpx.Response(200, json={"guest_token": "1"})
+        )
+        syndication = router.get(TWITTER_SYNDICATION_URL).mock(
+            return_value=httpx.Response(200, content=body)
+        )
+        response = _post(client, url=link, **options)
+    assert syndication.calls.last.request.url.params["id"] == tweet_id
+    return response
+
+
+def _recorded_mp4(tweet_id: str, item: int, bitrate: int) -> str:
+    data = json.loads((TWITTER_FIXTURES / f"syndication-{tweet_id}.json").read_bytes())
+    for variant in data["mediaDetails"][item]["video_info"]["variants"]:
+        if variant.get("bitrate") == bitrate:
+            url: str = variant["url"]
+            return url.split("?", 1)[0]
+    raise AssertionError(f"no {bitrate} variant in the recording")
+
+
+# The same tweet through every link shape cobalt's tests use.
+TWITTER_VIDEO_LINKS = [
+    pytest.param("https://twitter.com/X/status/1697304622749086011", id="twitter.com"),
+    pytest.param("https://x.com/X/status/1697304622749086011", id="x.com"),
+    pytest.param(
+        "https://vxtwitter.com/X/status/1697304622749086011?s=20", id="vxtwitter"
+    ),
+    pytest.param(
+        "https://twitter.com/X/status/1697304622749086011/mediaViewer"
+        "?currentTweet=1697304622749086011&currentTweetUser=X",
+        id="mediaViewer",
+    ),
+    pytest.param(
+        "https://twitter.com/i/bookmarks?post_id=1697304622749086011", id="bookmark"
+    ),
+]
+
+
+@pytest.mark.parametrize("link", TWITTER_VIDEO_LINKS)
+def test_twitter_video_redirects(client: TestClient, link: str) -> None:
+    # cobalt's test "regular video" expects a redirect, and so do we:
+    # match-action.js:158-163 redirects a twitter video unless it needs a remux.
+    response = _post_tweet(client, link, "1697304622749086011")
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "redirect",
+        "url": _recorded_mp4("1697304622749086011", 0, 1280000),
+        "filename": "twitter_1697304622749086011.mp4",
+    }
+
+
+def test_twitter_photo_needs_a_tunnel(client: TestClient) -> None:
+    # cobalt's test "post with 1 image" expects a tunnel (ADR 0005 until Phase 5).
+    response = _post_tweet(
+        client,
+        "https://x.com/PopCrave/status/1815960083475423235",
+        "1815960083475423235",
+    )
+    assert response.status_code == 400
+    assert response.json() == _error("service.tunnel_unsupported")
+
+
+def test_twitter_gif_needs_a_tunnel(client: TestClient) -> None:
+    # convertGif defaults to true, so the GIF must be converted: a tunnel.
+    response = _post_tweet(
+        client,
+        "https://x.com/thelastromances/status/1897839691212202479",
+        "1897839691212202479",
+    )
+    assert response.status_code == 400
+    assert response.json() == _error("service.tunnel_unsupported")
+
+
+def test_twitter_gif_without_conversion_redirects(client: TestClient) -> None:
+    response = _post_tweet(
+        client,
+        "https://x.com/thelastromances/status/1897839691212202479",
+        "1897839691212202479",
+        convertGif=False,
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "redirect",
+        "url": _recorded_mp4("1897839691212202479", 0, 0),
+        "filename": "twitter_1897839691212202479.mp4",
+    }
+
+
+def test_twitter_video_index_picks_one_item(client: TestClient) -> None:
+    response = _post_tweet(
+        client,
+        "https://x.com/sky_mj26/status/1807756010712428565/video/1",
+        "1807756010712428565",
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "redirect",
+        "url": _recorded_mp4("1807756010712428565", 0, 950000),
+        "filename": "twitter_1807756010712428565.mp4",
+    }
+
+
+def test_twitter_several_items_for_now(client: TestClient) -> None:
+    # cobalt's test "mixed media (image + gif)" expects a picker (item 5).
+    response = _post_tweet(
+        client,
+        "https://x.com/sky_mj26/status/1807756010712428565",
+        "1807756010712428565",
+    )
+    assert response.status_code == 400
+    assert response.json() == _error("fetch.empty")
+
+
+def test_twitter_no_media(client: TestClient) -> None:
+    # cobalt's test "post with no media content" expects an error.
+    response = _post_tweet(
+        client,
+        "https://twitter.com/elonmusk/status/1604617643973124097",
+        "1604617643973124097",
+    )
+    assert response.status_code == 400
+    assert response.json() == _error("fetch.empty")
