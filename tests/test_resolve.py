@@ -78,8 +78,8 @@ def test_resolve_answers(
 
 
 def test_no_extractor_gives_service_unsupported() -> None:
-    # twitter routes fine (Phase 1) but has no extractor until Phase 4
-    result = _run({"streamable": FakeExtractor(RESULT)}, Extracted("twitter", {}))
+    # youtube routes fine (Phase 1) but has no extractor yet
+    result = _run({"streamable": FakeExtractor(RESULT)}, Extracted("youtube", {}))
     assert result == ExtractError(ErrorCode.SERVICE_UNSUPPORTED)
 
 
