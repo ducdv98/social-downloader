@@ -8,6 +8,8 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    env:
+      REQUIRE_FFMPEG: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +31,12 @@ jobs:
 
       - name: Format check
         run: uv run ruff format --check
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -n 1
 
       - name: Type check
         run: uv run mypy src tests

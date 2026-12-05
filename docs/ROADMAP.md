@@ -88,7 +88,7 @@ Take one step per session. Tick boxes as you go.
 **Concepts:** containers vs codecs, `asyncio.create_subprocess_exec`, pipes, cancellation and cleanup, semaphores.
 **Reference:** `api/src/stream/ffmpeg.js`, `stream/internal.js`, `core/itunnel.js`, `stream/shared.js`.
 
-- [ ] ffmpeg runner (stdout pipe → response, kill on disconnect)
+- [x] ffmpeg runner (stdout pipe → response, kill on disconnect) (ADR 0013)
 - [ ] Merge (video + audio, `-c copy`) and remux
 - [ ] Mute and audio extraction (copy or re-encode, bitrate)
 - [ ] GIF conversion
