@@ -80,7 +80,7 @@ Take one step per session. Tick boxes as you go.
 - [x] Crypto helpers: AES-GCM encrypt/decrypt, HMAC sign/verify (`compare_digest`) (ADR 0011)
 - [x] `create_tunnel` and `verify_tunnel` with tests for tampering, expiry and missing entries (ADR 0012)
 - [x] `GET /tunnel` proxy streaming with the required upstream headers (proxy only; ffmpeg plans wait for Phase 6)
-- [ ] Client disconnect cancels the upstream request
+- [x] Client disconnect cancels the upstream request (the CDN response is always closed; `_ProxyResponse` with `finally` + an anyio shield)
 
 ## Phase 6: Media processing
 

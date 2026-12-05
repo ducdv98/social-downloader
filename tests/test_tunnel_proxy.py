@@ -1,17 +1,22 @@
 """The proxy: content_disposition (pure) and proxy() against a respx-faked CDN.
 
-proxy() is called directly, without FastAPI: the test reads the StreamingResponse
-body itself and runs its background task, the way Starlette would.
+proxy() is called directly, without FastAPI. The tests then run the response the
+way a server does, `await response(scope, receive, send)`, with fake ASGI
+functions, so that they can end a stream on purpose (the client leaves, the CDN
+fails, the task is cancelled) and check that the CDN response is closed.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
+import anyio
 import httpx
 import pytest
 import respx
 from fastapi import Response
 from fastapi.responses import StreamingResponse
+from starlette.requests import ClientDisconnect
+from starlette.types import Message, Scope, Send
 
 from social_downloader.api.tunnel import content_disposition, proxy
 from social_downloader.domain.action import TunnelPlan
@@ -107,18 +112,34 @@ RECORD = TunnelRecord(
 )
 
 
-async def _read(response: Response) -> bytes:
-    """The body as the client would get it, then the background task, in
-    Starlette's order."""
-    if not isinstance(response, StreamingResponse):
-        return bytes(response.body)
+def _scope(spec_version: str = "2.3") -> Scope:
+    # uvicorn's HTTP side reports 2.3: Starlette then listens for http.disconnect
+    # next to the stream. From 2.4 on, Starlette relies on send() raising OSError.
+    return {"type": "http", "asgi": {"spec_version": spec_version}}
+
+
+async def _client_stays() -> Message:
+    """A receive() for a client that never leaves: it waits until cancelled."""
+    await asyncio.Event().wait()
+    return {"type": "http.disconnect"}  # never reached
+
+
+async def _chunks(response: Response) -> list[bytes]:
+    """Run the response like a server and return the non-empty body chunks the
+    client got, in order."""
     chunks: list[bytes] = []
-    async for chunk in response.body_iterator:
-        assert isinstance(chunk, bytes)
-        chunks.append(chunk)
-    if response.background is not None:
-        await response.background()
-    return b"".join(chunks)
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body" and message.get("body"):
+            chunks.append(message["body"])
+
+    await response(_scope(), _client_stays, send)
+    return chunks
+
+
+async def _read(response: Response) -> bytes:
+    """The whole body as the client would get it."""
+    return b"".join(await _chunks(response))
 
 
 def _run(
@@ -155,14 +176,7 @@ def test_proxy_passes_chunks_on_one_by_one() -> None:
         async with httpx.AsyncClient() as client:
             response = await proxy(client, RECORD, None)
             assert isinstance(response, StreamingResponse)
-            chunks: list[bytes] = []
-            async for chunk in response.body_iterator:
-                assert isinstance(chunk, bytes)
-                if chunk:  # Starlette may end with an empty chunk
-                    chunks.append(chunk)
-            if response.background is not None:
-                await response.background()
-            return chunks
+            return await _chunks(response)
 
     with respx.mock(assert_all_called=True) as router:
         router.get(CDN).mock(return_value=httpx.Response(200, content=cdn_chunks()))
@@ -244,19 +258,187 @@ def test_proxy_follows_redirects() -> None:
     assert body == BODY
 
 
-def test_proxy_sets_a_background_task() -> None:
-    # The task closes the CDN response once the last byte is sent (step 6).
+# --- proxy: the CDN response is always closed ----------------------------------------
+#
+# However the stream ends, the CDN response (connection B) must be closed, so its
+# socket and its slot in the httpx pool are freed at once. cobalt does the same
+# with shutdown() on every 'close' and 'error' of either side (proxy.js:11-15,
+# shared.js:46-54).
+
+
+class _FakeCdnStream(httpx.AsyncByteStream):
+    """A CDN body that records whether it was closed.
+
+    It yields `chunks`, then raises `error` if one is given, else waits forever
+    if `hang` is true (a long video still downloading), else stops.
+    """
+
+    def __init__(
+        self,
+        chunks: Sequence[bytes] = (b"first-", b"second"),
+        *,
+        error: Exception | None = None,
+        hang: bool = False,
+    ) -> None:
+        self.chunks = chunks
+        self.error = error
+        self.hang = hang
+        self.closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for chunk in self.chunks:
+            yield chunk
+        if self.error is not None:
+            raise self.error
+        if self.hang:
+            await asyncio.Event().wait()
+
+    async def aclose(self) -> None:
+        # One await before the flag. Inside a cancelled anyio scope this is where
+        # an unshielded aclose() is cancelled again and never sets the flag.
+        await asyncio.sleep(0)
+        self.closed = True
+
+
+def _end_with(
+    stream: _FakeCdnStream, ending: Callable[[Response], Awaitable[None]]
+) -> None:
+    """proxy() against a CDN that answers with `stream`, then `ending` runs the
+    response (and checks how it ends) while the client is still open."""
+
+    async def scenario() -> None:
+        async with httpx.AsyncClient() as client:
+            response = await proxy(client, RECORD, None)
+            assert isinstance(response, StreamingResponse)
+            await ending(response)
+
+    with respx.mock(assert_all_called=True) as router:
+        router.get(CDN).mock(return_value=httpx.Response(200, stream=stream))
+        asyncio.run(scenario())
+
+
+def _first_chunk_sender(first_chunk: asyncio.Event) -> Send:
+    """A send() that sets `first_chunk` once a body chunk has gone out."""
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body" and message.get("body"):
+            first_chunk.set()
+
+    return send
+
+
+def test_normal_finish_closes_the_cdn_response() -> None:
+    stream = _FakeCdnStream()
+
+    async def ending(response: Response) -> None:
+        assert await _read(response) == b"first-second"
+
+    _end_with(stream, ending)
+    assert stream.closed
+
+
+def test_client_disconnect_closes_the_cdn_response() -> None:
+    # ASGI 2.3 (uvicorn): the server sends http.disconnect while the CDN still
+    # has bytes to give. Starlette stops the stream and returns normally.
+    stream = _FakeCdnStream(hang=True)
+
+    async def ending(response: Response) -> None:
+        first_chunk = asyncio.Event()
+
+        async def receive() -> Message:
+            await first_chunk.wait()
+            return {"type": "http.disconnect"}
+
+        await response(_scope("2.3"), receive, _first_chunk_sender(first_chunk))
+
+    _end_with(stream, ending)
+    assert stream.closed
+
+
+def test_failing_send_closes_the_cdn_response() -> None:
+    # ASGI 2.4: no disconnect listener; send() raises OSError once the client is
+    # gone, and Starlette turns it into ClientDisconnect. That error must still
+    # reach the server after the cleanup.
+    stream = _FakeCdnStream(hang=True)
+
+    async def ending(response: Response) -> None:
+        body_messages = 0
+
+        async def send(message: Message) -> None:
+            nonlocal body_messages
+            if message["type"] == "http.response.body":
+                body_messages += 1
+                if body_messages == 2:
+                    raise OSError("connection reset by peer")
+
+        with pytest.raises(ClientDisconnect):
+            await response(_scope("2.4"), _client_stays, send)
+
+    _end_with(stream, ending)
+    assert stream.closed
+
+
+def test_cdn_failing_mid_stream_closes_the_cdn_response() -> None:
+    # httpx's aiter_raw() closes the response itself only after the last byte,
+    # so an error in the middle used to skip the cleanup. The error still
+    # propagates: the headers are already sent, so there is no 500 to give.
+    stream = _FakeCdnStream(chunks=(b"first-",), error=httpx.ReadError("reset"))
+
+    async def ending(response: Response) -> None:
+        with pytest.raises(httpx.ReadError):
+            await _read(response)
+
+    _end_with(stream, ending)
+    assert stream.closed
+
+
+def test_cancelled_task_closes_the_cdn_response() -> None:
+    # asyncio cancellation: CancelledError is raised at the await where the
+    # stream is paused, and it must still propagate after the cleanup.
+    stream = _FakeCdnStream(hang=True)
+
+    async def ending(response: Response) -> None:
+        first_chunk = asyncio.Event()
+        task = asyncio.create_task(
+            response(_scope(), _client_stays, _first_chunk_sender(first_chunk))
+        )
+        await first_chunk.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    _end_with(stream, ending)
+    assert stream.closed
+
+
+def test_cancelled_anyio_scope_still_closes_the_cdn_response() -> None:
+    # anyio keeps cancelling every await inside a cancelled scope, including the
+    # one in `finally`. This is what a middleware or a server shutdown does from
+    # above; only a shielded aclose() finishes.
+    stream = _FakeCdnStream(hang=True)
+
+    async def ending(response: Response) -> None:
+        first_chunk = asyncio.Event()
+
+        async def serve() -> None:
+            await response(_scope(), _client_stays, _first_chunk_sender(first_chunk))
+
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(serve)
+            await first_chunk.wait()
+            task_group.cancel_scope.cancel()
+
+    _end_with(stream, ending)
+    assert stream.closed
+
+
+def test_proxy_sets_no_background_task() -> None:
+    # The cleanup lives in a `finally`, not in a BackgroundTask: Starlette skips
+    # background tasks when the stream ends with an exception.
     with respx.mock(assert_all_called=True) as router:
         router.get(CDN).mock(return_value=httpx.Response(200, content=BODY))
-
-        async def scenario() -> Response:
-            async with httpx.AsyncClient() as client:
-                response = await proxy(client, RECORD, None)
-                await _read(response)
-                return response
-
-        response = asyncio.run(scenario())
-    assert response.background is not None
+        response, _ = _run()
+    assert response.background is None
 
 
 # --- proxy: the headers sent to the CDN ---------------------------------------------
