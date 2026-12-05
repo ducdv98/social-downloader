@@ -1,5 +1,5 @@
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Final
 from urllib.parse import quote
 
@@ -10,6 +10,14 @@ from fastapi.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from social_downloader.domain.tunnel import TunnelRecord
+from social_downloader.infra.ffmpeg import (
+    CHUNK_BYTES,
+    FFMPEG_BINARY,
+    FfmpegProcess,
+    iter_output,
+    start_ffmpeg,
+    stop_ffmpeg,
+)
 from social_downloader.infra.http import upstream_headers
 
 _COPIED_HEADERS: Final = ("accept-ranges", "content-type", "content-length")
@@ -30,6 +38,22 @@ class _ProxyResponse(StreamingResponse):
                 await self.upstream.aclose()
 
 
+class _FfmpegResponse(StreamingResponse):
+    def __init__(
+        self, ffmpeg: FfmpegProcess, first: bytes, headers: Mapping[str, str]
+    ) -> None:
+        super().__init__(
+            iter_output(ffmpeg.stdout, first), headers=headers, status_code=200
+        )
+        self.ffmpeg = ffmpeg
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await stop_ffmpeg(self.ffmpeg.process)
+
+
 def content_disposition(filename: str) -> str:
     fallback = re.sub(r"[^\x20-\x7e\xa0-\xff]", "?", filename)
     escaped = fallback.replace("\\", "\\\\").replace('"', '\\"')
@@ -38,6 +62,31 @@ def content_disposition(filename: str) -> str:
         header += f"; filename*=UTF-8''{quote(filename, safe='!~')}"
 
     return header
+
+
+async def render(
+    args: Sequence[str], filename: str, *, binary: str = FFMPEG_BINARY
+) -> Response:
+    try:
+        ffmpeg = await start_ffmpeg(args, binary=binary)
+    except OSError:
+        return Response(status_code=500)
+
+    handed_over = False
+    try:
+        first = await ffmpeg.stdout.read(CHUNK_BYTES)
+        if not first:
+            return Response(status_code=500)
+
+        headers: dict[str, str] = {
+            "content-disposition": content_disposition(filename),
+        }
+        response = _FfmpegResponse(ffmpeg, first, headers)
+        handed_over = True
+        return response
+    finally:
+        if not handed_over:
+            await stop_ffmpeg(ffmpeg.process)
 
 
 async def proxy(
