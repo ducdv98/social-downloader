@@ -9,7 +9,13 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from social_downloader.api.app import app, get_http_client, lifespan
-from social_downloader.infra.http import HTTP_TIMEOUT, create_http_client
+from social_downloader.infra.http import (
+    GENERIC_USER_AGENT,
+    HTTP_TIMEOUT,
+    SERVICE_HEADERS,
+    create_http_client,
+    upstream_headers,
+)
 
 # --- create_http_client ----------------------------------------------------------
 
@@ -178,3 +184,87 @@ def test_each_startup_creates_a_new_client() -> None:
     assert first is not second
     assert first.is_closed
     assert second.is_closed
+
+
+# --- upstream_headers --------------------------------------------------------------
+#
+# The headers GET /tunnel sends to the CDN. cobalt merges the extractor's headers
+# with getHeaders(service) on its internal hop, and the service ones win
+# (itunnel.js:33-36, shared.js:6-26).
+
+
+def test_service_headers_table() -> None:
+    assert SERVICE_HEADERS == {"tiktok": {"referer": "https://www.tiktok.com/"}}
+
+
+def test_upstream_headers_for_tiktok() -> None:
+    assert upstream_headers({"cookie": "tt=1"}, "tiktok", None) == {
+        "cookie": "tt=1",
+        "user-agent": GENERIC_USER_AGENT,
+        "referer": "https://www.tiktok.com/",
+        "accept-encoding": "identity",
+    }
+
+
+def test_upstream_headers_for_a_service_without_extras() -> None:
+    assert upstream_headers({}, "twitter", None) == {
+        "user-agent": GENERIC_USER_AGENT,
+        "accept-encoding": "identity",
+    }
+
+
+def test_upstream_headers_adds_the_range() -> None:
+    headers = upstream_headers({}, "twitter", "bytes=0-99")
+    assert headers["range"] == "bytes=0-99"
+
+
+def test_upstream_headers_without_range_has_no_range_key() -> None:
+    # cobalt sends `Range: undefined`, which undici drops; a key with an empty
+    # value would be a different request.
+    assert "range" not in upstream_headers({}, "tiktok", None)
+
+
+def test_empty_range_is_still_passed_on() -> None:
+    # Only None means "the client sent none".
+    assert upstream_headers({}, "tiktok", "")["range"] == ""
+
+
+# (extractor headers, expected value for the overridden key)
+OVERRIDE_CASES = [
+    pytest.param(
+        {"user-agent": "extractor-agent"},
+        ("user-agent", GENERIC_USER_AGENT),
+        id="generic user-agent beats the extractor's",
+    ),
+    pytest.param(
+        {"referer": "https://evil.example/"},
+        ("referer", "https://www.tiktok.com/"),
+        id="service referer beats the extractor's",
+    ),
+    pytest.param(
+        {"accept-encoding": "gzip"},
+        ("accept-encoding", "identity"),
+        id="identity always wins",
+    ),
+]
+
+
+@pytest.mark.parametrize(("extractor_headers", "expected"), OVERRIDE_CASES)
+def test_later_steps_override_the_extractor(
+    extractor_headers: dict[str, str], expected: tuple[str, str]
+) -> None:
+    name, value = expected
+    assert upstream_headers(extractor_headers, "tiktok", None)[name] == value
+
+
+def test_client_range_beats_an_extractor_range() -> None:
+    headers = upstream_headers({"range": "bytes=0-"}, "tiktok", "bytes=5-")
+    assert headers["range"] == "bytes=5-"
+
+
+def test_upstream_headers_returns_a_new_dict() -> None:
+    extractor_headers = {"cookie": "tt=1"}
+    headers = upstream_headers(extractor_headers, "tiktok", "bytes=0-")
+    assert headers is not extractor_headers
+    assert extractor_headers == {"cookie": "tt=1"}  # the record's value is untouched
+    assert SERVICE_HEADERS["tiktok"] == {"referer": "https://www.tiktok.com/"}

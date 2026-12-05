@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Final
 
@@ -8,6 +9,22 @@ GENERIC_USER_AGENT: Final = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
 )
+
+SERVICE_HEADERS: Final[Mapping[str, Mapping[str, str]]] = {
+    "tiktok": {"referer": "https://www.tiktok.com/"},
+}
+
+
+def upstream_headers(
+    extractor_headers: Mapping[str, str], service: str, range_header: str | None
+) -> dict[str, str]:
+    headers = dict(extractor_headers)
+    headers.update({"user-agent": GENERIC_USER_AGENT})
+    headers.update(SERVICE_HEADERS.get(service, {}))
+    headers.update({"accept-encoding": "identity"})
+    if range_header is not None:
+        headers["range"] = range_header
+    return headers
 
 
 def create_http_client() -> httpx.AsyncClient:

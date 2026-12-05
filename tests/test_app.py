@@ -1,16 +1,21 @@
 import asyncio
 import json
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from importlib.metadata import version
 from typing import Any
 from urllib.parse import urlencode
 
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from social_downloader.api.app import Resolver, app, get_resolver
-from social_downloader.api.errors import critical_response, error_response
+from social_downloader.api.errors import (
+    ApiErrorCode,
+    critical_response,
+    error_response,
+)
 from social_downloader.api.schemas import (
     ApiRequest,
     AudioInfo,
@@ -23,13 +28,19 @@ from social_downloader.api.schemas import (
     ResponseModel,
     TunnelResponse,
 )
+from social_downloader.domain.action import TunnelPlan
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import (
     ExtractOptions,
+    Extractor,
     ExtractResult,
     MediaItem,
 )
+from social_downloader.domain.store import Store
+from social_downloader.domain.tunnel import TunnelRecord
 from social_downloader.domain.url import Extracted
+from social_downloader.infra.memory_store import MemoryStore
+from social_downloader.services.tunnel import verify_tunnel
 
 URL = "https://twitter.com/u/status/1"
 # cobalt only accepts these two headers as JSON (api/src/core/api.js line 35).
@@ -743,9 +754,40 @@ def test_resolver_not_called_when_extract_fails(use_resolver: UseResolver) -> No
     assert spy.calls == []
 
 
+HMAC_KEY = b"k" * 32
+
+
+def _real_resolver(
+    extractors: Mapping[str, Extractor], store: Store | None = None
+) -> Resolver:
+    """get_resolver called by hand, outside FastAPI.
+
+    Its other dependencies are given directly: a bare request (only used for
+    base_url, which is http://testserver/), a fresh store unless the test wants
+    to look inside one, and a fixed HMAC key.
+    """
+    http_request = Request(
+        {
+            "type": "http",
+            "scheme": "http",
+            "server": ("testserver", 80),
+            "root_path": "",
+            "path": "/",
+            "query_string": b"",
+            "headers": [(b"host", b"testserver")],
+        }
+    )
+    return get_resolver(
+        extractors=extractors,
+        http_request=http_request,
+        store=store if store is not None else MemoryStore(),
+        hmac_key=HMAC_KEY,
+    )
+
+
 # The real resolver turns the request into ExtractOptions. Called directly with
 # a spy registry, because a TikTok answer can't show the difference through
-# POST / yet: with or without allowH265 the video ends at tunnel_unsupported.
+# POST /: with or without allowH265 the video ends as a tunnel link.
 class SpyExtractor:
     def __init__(self) -> None:
         self.options: list[ExtractOptions] = []
@@ -857,7 +899,7 @@ def test_resolver_builds_extract_options(
     fields: dict[str, object], expected: ExtractOptions
 ) -> None:
     spy = SpyExtractor()
-    resolver = get_resolver({"tiktok": spy})
+    resolver = _real_resolver({"tiktok": spy})
     request = ApiRequest.model_validate({"url": URL, **fields})
 
     # asyncio.run wants a coroutine; the Resolver type only promises an Awaitable.
@@ -963,7 +1005,7 @@ def test_resolver_sends_a_picker(
     status: int,
     expected: dict[str, Any],
 ) -> None:
-    client = use_resolver(get_resolver({"twitter": FixedExtractor(PICKER_RESULT)}))
+    client = use_resolver(_real_resolver({"twitter": FixedExtractor(PICKER_RESULT)}))
     body = json.dumps({"url": URL, **fields}).encode()
     response = client.post("/", content=body, headers=JSON)
     assert response.status_code == status
@@ -981,7 +1023,7 @@ def test_resolver_picker_with_only_photos() -> None:
             MediaItem(type="photo", url=PICKER_PHOTO + "?2"),
         ),
     )
-    resolver = get_resolver({"twitter": FixedExtractor(result)})
+    resolver = _real_resolver({"twitter": FixedExtractor(result)})
     request = ApiRequest.model_validate({"url": URL})
 
     async def scenario() -> tuple[int, ResponseModel]:
@@ -1012,7 +1054,7 @@ def test_resolver_picker_drops_the_audio_for_now(use_resolver: UseResolver) -> N
             MediaItem(type="photo", url=PICKER_PHOTO + "?2"),
         ),
     )
-    client = use_resolver(get_resolver({"twitter": FixedExtractor(result)}))
+    client = use_resolver(_real_resolver({"twitter": FixedExtractor(result)}))
     body = json.dumps({"url": URL, "audioFormat": "best"}).encode()
     response = client.post("/", content=body, headers=JSON)
     assert response.status_code == 200
@@ -1023,3 +1065,125 @@ def test_resolver_picker_drops_the_audio_for_now(use_resolver: UseResolver) -> N
             {"type": "photo", "url": PICKER_PHOTO + "?2"},
         ],
     }
+
+
+# --- the resolver hands out tunnel links (Phase 5, item 4) ---------------------------
+
+PROXY_CDN = "https://cdn.example/video.mp4"
+PROXY_RESULT = ExtractResult(
+    url=PROXY_CDN,
+    filename="twitter_1.mp4",
+    audio_filename="twitter_1_audio",
+    needs_proxy=True,
+    headers={"cookie": "c=1"},
+)
+
+
+def _resolve(
+    resolver: Resolver, fields: dict[str, object] | None = None
+) -> tuple[int, ResponseModel]:
+    request = ApiRequest.model_validate({"url": URL, **(fields or {})})
+
+    async def scenario() -> tuple[int, ResponseModel]:
+        return await resolver(request, Extracted("twitter", {"user": "u", "id": "1"}))
+
+    return asyncio.run(scenario())
+
+
+def test_proxy_plan_gives_a_tunnel_response() -> None:
+    status, body = _resolve(_real_resolver({"twitter": FixedExtractor(PROXY_RESULT)}))
+    assert status == 200
+    assert isinstance(body, TunnelResponse)
+    assert body.url.startswith("http://testserver/tunnel?id=")
+    assert body.filename == "twitter_1.mp4"
+
+
+def test_tunnel_response_as_json(use_resolver: UseResolver) -> None:
+    client = use_resolver(_real_resolver({"twitter": FixedExtractor(PROXY_RESULT)}))
+    response = client.post("/", content=_body(URL), headers=JSON)
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"status", "url", "filename"}
+    assert body["status"] == "tunnel"
+    assert body["filename"] == "twitter_1.mp4"
+
+
+def test_tunnel_link_holds_plan_service_and_headers() -> None:
+    store = MemoryStore()
+    resolver = _real_resolver({"twitter": FixedExtractor(PROXY_RESULT)}, store)
+    _, body = _resolve(resolver)
+    assert isinstance(body, TunnelResponse)
+    query = dict(pair.split("=", 1) for pair in body.url.split("?", 1)[1].split("&"))
+    record = asyncio.run(
+        verify_tunnel(
+            query, store=store, hmac_key=HMAC_KEY, now_ms=time.time_ns() // 1_000_000
+        )
+    )
+    assert record == TunnelRecord(
+        plan=TunnelPlan(
+            processing="proxy", urls=(PROXY_CDN,), filename="twitter_1.mp4"
+        ),
+        service="twitter",
+        headers={"cookie": "c=1"},
+    )
+
+
+def test_always_proxy_turns_a_redirect_into_a_tunnel() -> None:
+    redirect_result = ExtractResult(
+        url=PROXY_CDN, filename="twitter_1.mp4", audio_filename="twitter_1_audio"
+    )
+    resolver = _real_resolver({"twitter": FixedExtractor(redirect_result)})
+    status, plain = _resolve(resolver)
+    assert isinstance(plain, RedirectResponse)
+    status, proxied = _resolve(resolver, {"alwaysProxy": True})
+    assert status == 200
+    assert isinstance(proxied, TunnelResponse)
+
+
+# Plans that need ffmpeg (Phase 6) still answer tunnel_unsupported (ADR 0005).
+# (extract result, request fields)
+STILL_UNSUPPORTED_CASES = [
+    pytest.param(
+        ExtractResult(
+            url=PROXY_CDN,
+            filename="f.mp4",
+            audio_filename="f_audio",
+            audio_url="https://cdn.example/a.m4a",
+        ),
+        {},
+        id="merge",
+    ),
+    pytest.param(
+        ExtractResult(
+            url=PROXY_CDN, filename="f.mp4", audio_filename="f_audio", is_gif=True
+        ),
+        {},
+        id="gif",
+    ),
+    pytest.param(
+        ExtractResult(url=PROXY_CDN, filename="f.mp4", audio_filename="f_audio"),
+        {"downloadMode": "audio"},
+        id="audio",
+    ),
+    pytest.param(
+        ExtractResult(url=PROXY_CDN, filename="f.mp4", audio_filename="f_audio"),
+        {"downloadMode": "mute"},
+        id="mute",
+    ),
+    pytest.param(
+        PROXY_RESULT,
+        {"localProcessing": "forced"},
+        id="local processing plan",
+    ),
+]
+
+
+@pytest.mark.parametrize(("result", "fields"), STILL_UNSUPPORTED_CASES)
+def test_ffmpeg_plans_still_need_phase_6(
+    result: ExtractResult, fields: dict[str, object]
+) -> None:
+    store = MemoryStore()
+    resolver = _real_resolver({"twitter": FixedExtractor(result)}, store)
+    status, body = _resolve(resolver, fields)
+    assert (status, body) == error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
+    assert len(store) == 0  # nothing was stored for a link we didn't hand out
