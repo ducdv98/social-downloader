@@ -1,4 +1,5 @@
 import re
+import secrets
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -24,19 +25,31 @@ from social_downloader.api.schemas import (
     PickerResponse,
     RedirectResponse,
     ResponseModel,
+    TunnelResponse,
 )
+from social_downloader.api.tunnel import proxy
 from social_downloader.domain.action import (
     DecideOptions,
     PickerPlan,
     RedirectPlan,
+    TunnelPlan,
     decide,
 )
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor
+from social_downloader.domain.store import Store
+from social_downloader.domain.tunnel import TunnelRecord, TunnelRejected
 from social_downloader.domain.url import SERVICES, Extracted, extract, normalize_url
 from social_downloader.extractors.registry import build_registry
+from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
 from social_downloader.infra.http import create_http_client
+from social_downloader.infra.memory_store import MemoryStore
 from social_downloader.services.resolve import resolve
+from social_downloader.services.tunnel import (
+    create_tunnel,
+    has_valid_shape,
+    verify_tunnel,
+)
 
 _JSON_MEDIA_TYPE = re.compile(r"application/json(; charset=utf-8)?")
 _MAX_BODY_BYTES = 1024
@@ -48,6 +61,10 @@ def _json(status: int, body: ResponseModel) -> JSONResponse:
     return JSONResponse(
         status_code=status, content=body.model_dump(mode="json", exclude_none=True)
     )
+
+
+def _now_ms() -> int:
+    return time.time_ns() // 1_000_000
 
 
 def _picker_response(plan: PickerPlan) -> tuple[int, ResponseModel]:
@@ -76,8 +93,25 @@ def get_extractors(request: Request) -> Mapping[str, Extractor]:
     return extractors
 
 
+def get_tunnel_store(request: Request) -> Store:
+    store = getattr(request.app.state, "tunnel_store", None)
+    if not isinstance(store, Store):
+        raise RuntimeError("No tunnel store in app.state: did the lifespan run?")
+    return store
+
+
+def get_hmac_key(request: Request) -> bytes:
+    hmac_key = getattr(request.app.state, "hmac_key", None)
+    if not isinstance(hmac_key, bytes):
+        raise RuntimeError("No HMAC key in app.state: did the lifespan run?")
+    return hmac_key
+
+
 def get_resolver(
     extractors: Annotated[Mapping[str, Extractor], Depends(get_extractors)],
+    http_request: Request,
+    store: Annotated[Store, Depends(get_tunnel_store)],
+    hmac_key: Annotated[bytes, Depends(get_hmac_key)],
 ) -> Resolver:
     async def resolver(
         request: ApiRequest, extracted: Extracted
@@ -114,6 +148,20 @@ def get_resolver(
         if isinstance(plan, PickerPlan):
             return _picker_response(plan)
 
+        if isinstance(plan, TunnelPlan) and plan.processing == "proxy":
+            record = TunnelRecord(
+                service=extracted.service,
+                plan=plan,
+                headers=result.headers,
+            )
+            url = await create_tunnel(
+                record,
+                store=store,
+                hmac_key=hmac_key,
+                base_url=str(http_request.base_url),
+                now_ms=_now_ms(),
+            )
+            return 200, TunnelResponse(url=url, filename=plan.filename)
         return error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
 
     return resolver
@@ -135,6 +183,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     async with create_http_client() as client:
         app.state.http_client = client
         app.state.extractors = build_registry(client)
+        app.state.tunnel_store = MemoryStore()
+        app.state.hmac_key = secrets.token_bytes(HMAC_KEY_MIN_BYTES)
         yield
 
 
@@ -195,6 +245,25 @@ async def process(
         return _json(*error_response(extracted_result.code, extracted_result.context))
 
     return _json(*await resolver(request, extracted_result))
+
+
+@app.get("/tunnel")
+async def tunnel(
+    request: Request,
+    client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
+    store: Annotated[Store, Depends(get_tunnel_store)],
+    hmac_key: Annotated[bytes, Depends(get_hmac_key)],
+) -> Response:
+    query = dict(request.query_params)
+    if has_valid_shape(query) and query.get("p"):
+        return Response(status_code=200)
+
+    result = await verify_tunnel(
+        query, store=store, hmac_key=hmac_key, now_ms=_now_ms()
+    )
+    if isinstance(result, TunnelRejected):
+        return Response(status_code=result.status)
+    return await proxy(client, result, request.headers.get("range"))
 
 
 @app.get("/")

@@ -1,6 +1,7 @@
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
+@runtime_checkable
 class Store(Protocol):
     async def get(self, key: str) -> bytes | None: ...
 

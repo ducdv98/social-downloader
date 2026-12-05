@@ -58,3 +58,20 @@ Consequences:
   returns `r.error` before it calls `matchAction`.
 - The Phase 5 removal is now smaller: replace the `else` branch in the resolver with
   the tunnel response, and delete `TUNNEL_UNSUPPORTED` and its tests.
+
+## Amendment (2026-12-05): proxy plans tunnel; ffmpeg plans still don't
+Phase 5 items 3 and 4 added real tunnels (ADR 0012), but only for the `proxy`
+processing, which streams the CDN file unchanged:
+
+- A `TunnelPlan` with `processing == "proxy"` now gives the `tunnel` response: the
+  resolver stores a `TunnelRecord` (plan, service, the extractor's headers) with
+  `create_tunnel` and returns its link, which `GET /tunnel` streams.
+- Every other `TunnelPlan` (`merge`, `remux`, `mute`, `gif`, `audio`) and every
+  `LocalPlan` still gives `error.api.service.tunnel_unsupported`, because they need
+  ffmpeg (Phase 6) or local processing.
+- A picker with `proxy` entries is still rejected (ADR 0008, open question 32).
+
+Consequences:
+- TikTok videos, single Twitter photos and any `alwaysProxy` request now work.
+- `TUNNEL_UNSUPPORTED` and its tests stay until Phase 6 (and the picker step) cover
+  the remaining plans. Delete them then.

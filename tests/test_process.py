@@ -123,12 +123,13 @@ def test_service_without_extractor(client: TestClient) -> None:
     assert response.json() == _error("service.unsupported")
 
 
-# --- Plans that need a tunnel (ADR 0005) ----------------------------------------------
+# --- Plans that still need Phase 6 (ADR 0005) -----------------------------------------
 
+# Plans that need ffmpeg (Phase 6) or local processing. alwaysProxy left this
+# list in Phase 5 item 4: a proxy plan is now a real tunnel (see below).
 TUNNEL_CASES = [
     pytest.param({"downloadMode": "audio"}, id="audio"),
     pytest.param({"downloadMode": "mute"}, id="mute"),
-    pytest.param({"alwaysProxy": True}, id="alwaysProxy"),
     pytest.param({"localProcessing": "forced"}, id="localProcessing forced"),
 ]
 
@@ -144,6 +145,42 @@ def test_tunnel_plan_is_rejected(
     assert response.status_code == 400
     assert response.json() == _error("service.tunnel_unsupported")
     assert route.called  # the extractor ran, then decide picked a tunnel
+
+
+# --- Tunnels: POST / hands out a link, GET follows it (Phase 5, item 4) -------------
+
+TUNNEL_PREFIX = "http://testserver/tunnel?"
+
+
+def test_always_proxy_gives_a_tunnel_that_streams_the_file(client: TestClient) -> None:
+    cdn = FILES["mp4"]["url"]
+    with respx.mock(assert_all_called=True) as router:
+        router.get(API).mock(return_value=httpx.Response(200, json=RECORDED))
+        posted = _post(client, alwaysProxy=True)
+        assert posted.status_code == 200
+        body = posted.json()
+        assert body == {
+            "status": "tunnel",
+            "url": body["url"],
+            "filename": "streamable_p9cln4_1157x720.mp4",
+        }
+        assert body["url"].startswith(TUNNEL_PREFIX)
+
+        file_route = router.get(cdn).mock(
+            return_value=httpx.Response(
+                200, content=b"mp4 bytes", headers={"content-type": "video/mp4"}
+            )
+        )
+        streamed = client.get(body["url"])
+    assert streamed.status_code == 200
+    assert streamed.content == b"mp4 bytes"
+    assert streamed.headers["content-type"] == "video/mp4"
+    assert streamed.headers["content-disposition"] == (
+        'attachment; filename="streamable_p9cln4_1157x720.mp4"'
+    )
+    sent = file_route.calls.last.request.headers
+    assert "referer" not in sent  # streamable has no service headers
+    assert "cookie" not in sent
 
 
 def test_extractor_error_wins_over_tunnel_plan(client: TestClient) -> None:
@@ -202,6 +239,45 @@ def test_tiktok_full_audio_reaches_the_extractor(
         response = _post(client, url=TIKTOK_LINK, **options)
     assert response.status_code == 400
     assert response.json() == _error(code)
+
+
+def _tiktok_play_addr() -> str:
+    start = '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
+    raw = TIKTOK_HTML.split(start, 1)[1].split("</script>", 1)[0]
+    detail = json.loads(raw)["__DEFAULT_SCOPE__"]["webapp.video-detail"]
+    play_addr: str = detail["itemInfo"]["itemStruct"]["video"]["playAddr"]
+    return play_addr
+
+
+def test_tiktok_video_tunnel_sends_cookie_and_referer(client: TestClient) -> None:
+    # The reason tunnels exist: TikTok's CDN wants the page's cookie and a
+    # tiktok.com referer, which a browser can't add (open question 19).
+    with respx.mock(assert_all_called=True) as router:
+        router.get(TIKTOK_PAGE).mock(
+            return_value=httpx.Response(
+                200,
+                headers=[("set-cookie", "tt_chain_token=abc; Path=/")],
+                text=TIKTOK_HTML,
+            )
+        )
+        posted = _post(client, url=TIKTOK_LINK)
+        assert posted.status_code == 200
+        body = posted.json()
+        assert body["status"] == "tunnel"
+        assert body["filename"] == f"tiktok_fatfatmillycat_{TIKTOK_ID}.mp4"
+        assert body["url"].startswith(TUNNEL_PREFIX)
+
+        cdn = router.get(_tiktok_play_addr()).mock(
+            return_value=httpx.Response(200, content=b"tiktok bytes")
+        )
+        streamed = client.get(body["url"], headers={"range": "bytes=0-"})
+    assert streamed.status_code == 200
+    assert streamed.content == b"tiktok bytes"
+    sent = cdn.calls.last.request.headers
+    assert sent["cookie"] == "tt_chain_token=abc"
+    assert sent["referer"] == "https://www.tiktok.com/"
+    assert sent["range"] == "bytes=0-"
+    assert sent["accept-encoding"] == "identity"
 
 
 # --- TikTok: a photo post is a picker (5c) ----------------------------------------
@@ -329,15 +405,18 @@ def test_twitter_video_redirects(client: TestClient, link: str) -> None:
     }
 
 
-def test_twitter_photo_needs_a_tunnel(client: TestClient) -> None:
-    # cobalt's test "post with 1 image" expects a tunnel (ADR 0005 until Phase 5).
+def test_twitter_photo_gives_a_tunnel(client: TestClient) -> None:
+    # cobalt's test "post with 1 image" expects a tunnel, and now we give one.
     response = _post_tweet(
         client,
         "https://x.com/PopCrave/status/1815960083475423235",
         "1815960083475423235",
     )
-    assert response.status_code == 400
-    assert response.json() == _error("service.tunnel_unsupported")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "tunnel"
+    assert body["url"].startswith(TUNNEL_PREFIX)
+    assert body["filename"].startswith("twitter_1815960083475423235.")
 
 
 def test_twitter_gif_needs_a_tunnel(client: TestClient) -> None:
@@ -427,11 +506,11 @@ def test_twitter_several_items_give_a_picker(
     assert response.json() == (_mixed_picker() if expected is None else expected)
 
 
-def test_twitter_photo_index_on_several_needs_a_tunnel(client: TestClient) -> None:
-    # /photo/2 picks the photo alone, and a single photo needs a proxy (ADR 0005).
+def test_twitter_photo_index_on_several_gives_a_tunnel(client: TestClient) -> None:
+    # /photo/2 picks the photo alone, and a single photo is a proxy tunnel.
     response = _post_tweet(client, f"{MIXED_LINK}/photo/2", MIXED_ID)
-    assert response.status_code == 400
-    assert response.json() == _error("service.tunnel_unsupported")
+    assert response.status_code == 200
+    assert response.json()["status"] == "tunnel"
 
 
 def test_twitter_out_of_range_index_gives_a_picker(client: TestClient) -> None:

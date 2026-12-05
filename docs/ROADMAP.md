@@ -78,8 +78,8 @@ Take one step per session. Tick boxes as you go.
 
 - [x] `Store` Protocol with memory and Redis implementations
 - [x] Crypto helpers: AES-GCM encrypt/decrypt, HMAC sign/verify (`compare_digest`) (ADR 0011)
-- [ ] `create_tunnel` and `verify_tunnel` with tests for tampering, expiry and missing entries
-- [ ] `GET /tunnel` proxy streaming with the required upstream headers
+- [x] `create_tunnel` and `verify_tunnel` with tests for tampering, expiry and missing entries (ADR 0012)
+- [x] `GET /tunnel` proxy streaming with the required upstream headers (proxy only; ffmpeg plans wait for Phase 6)
 - [ ] Client disconnect cancels the upstream request
 
 ## Phase 6: Media processing
