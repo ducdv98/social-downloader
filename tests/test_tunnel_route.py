@@ -16,11 +16,18 @@ from fastapi import Depends, FastAPI, Response
 from fastapi.testclient import TestClient
 
 from social_downloader.api import app as app_module
-from social_downloader.api.app import app, get_hmac_key, get_tunnel_store, lifespan
+from social_downloader.api.app import (
+    app,
+    get_ffmpeg_slots,
+    get_hmac_key,
+    get_tunnel_store,
+    lifespan,
+)
 from social_downloader.domain.action import AudioSettings, ProcessingType, TunnelPlan
 from social_downloader.domain.store import Store
 from social_downloader.domain.tunnel import TunnelRecord
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
+from social_downloader.infra.ffmpeg import MAX_FFMPEG_PROCESSES, FfmpegSlots
 from social_downloader.infra.memory_store import MemoryStore
 from social_downloader.services.tunnel import create_tunnel
 
@@ -81,6 +88,20 @@ def test_lifespan_creates_a_memory_store_and_a_key() -> None:
         assert len(app.state.hmac_key) == HMAC_KEY_MIN_BYTES
 
 
+def test_lifespan_creates_ffmpeg_slots() -> None:
+    with TestClient(app):
+        assert isinstance(app.state.ffmpeg_slots, FfmpegSlots)
+
+
+def test_each_startup_creates_new_ffmpeg_slots() -> None:
+    # One pool per worker process, made inside its event loop (ADR 0017).
+    with TestClient(app):
+        first = app.state.ffmpeg_slots
+    with TestClient(app):
+        second = app.state.ffmpeg_slots
+    assert first is not second
+
+
 def test_each_startup_creates_a_new_store_and_key() -> None:
     # Until Phase 7 the key is random per start (open question 33).
     with TestClient(app):
@@ -99,8 +120,9 @@ probe_app = FastAPI(lifespan=lifespan)
 def _probe(
     store: Annotated[Store, Depends(get_tunnel_store)],
     hmac_key: Annotated[bytes, Depends(get_hmac_key)],
+    slots: Annotated[FfmpegSlots, Depends(get_ffmpeg_slots)],
 ) -> dict[str, int]:
-    return {"store": id(store), "key_length": len(hmac_key)}
+    return {"store": id(store), "key_length": len(hmac_key), "slots": id(slots)}
 
 
 def test_dependencies_return_the_lifespan_values() -> None:
@@ -108,6 +130,7 @@ def test_dependencies_return_the_lifespan_values() -> None:
         body = c.get("/probe").json()
         assert body["store"] == id(probe_app.state.tunnel_store)
         assert body["key_length"] == HMAC_KEY_MIN_BYTES
+        assert body["slots"] == id(probe_app.state.ffmpeg_slots)
 
 
 # (state attribute, value to put there, or None for "never set")
@@ -116,6 +139,8 @@ MISCONFIGURED_CASES = [
     pytest.param("tunnel_store", "not a store", id="store of the wrong type"),
     pytest.param("hmac_key", None, id="no key: lifespan never ran"),
     pytest.param("hmac_key", "a str, not bytes", id="key of the wrong type"),
+    pytest.param("ffmpeg_slots", None, id="no slots: lifespan never ran"),
+    pytest.param("ffmpeg_slots", 4, id="slots of the wrong type"),
 ]
 
 
@@ -127,6 +152,7 @@ def test_dependency_without_lifespan_fails_loudly(
     # The other dependency gets a good value, so only `attribute` can fail.
     bare.state.tunnel_store = MemoryStore()
     bare.state.hmac_key = b"k" * 32
+    bare.state.ffmpeg_slots = FfmpegSlots()
     if value is None:
         delattr(bare.state, attribute)
     else:
@@ -297,7 +323,9 @@ def remux_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
     """Replace the remux that api/app.py imported, and record each call."""
     calls: list[TunnelRecord] = []
 
-    async def fake_remux(record: TunnelRecord) -> Response:
+    async def fake_remux(
+        client: httpx.AsyncClient, record: TunnelRecord, *, slots: FfmpegSlots
+    ) -> Response:
         calls.append(record)
         return Response(status_code=200, content=b"remuxed")
 
@@ -329,7 +357,9 @@ def audio_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
     """Replace the convert_audio that api/app.py imported, and record each call."""
     calls: list[TunnelRecord] = []
 
-    async def fake_convert_audio(record: TunnelRecord) -> Response:
+    async def fake_convert_audio(
+        client: httpx.AsyncClient, record: TunnelRecord, *, slots: FfmpegSlots
+    ) -> Response:
         calls.append(record)
         return Response(status_code=200, content=b"converted")
 
@@ -385,7 +415,9 @@ def gif_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
     """Replace the convert_gif that api/app.py imported, and record each call."""
     calls: list[TunnelRecord] = []
 
-    async def fake_convert_gif(record: TunnelRecord) -> Response:
+    async def fake_convert_gif(
+        client: httpx.AsyncClient, record: TunnelRecord, *, slots: FfmpegSlots
+    ) -> Response:
         calls.append(record)
         return Response(status_code=200, content=b"gif bytes")
 
@@ -458,3 +490,68 @@ def test_proxy_plan_does_not_go_to_remux(
         response = client.get(_tunnel())
     assert response.content == BODY
     assert remux_calls == []
+
+
+# --- the ffmpeg slots (Phase 6, item 5b) ---------------------------------------------
+
+_AUDIO_RECORD = TunnelRecord(
+    plan=TunnelPlan(
+        processing="audio",
+        urls=(CDN,),
+        filename="tiktok_123_audio.mp3",
+        audio=AudioSettings(format="mp3", bitrate="128", copy=False),
+    ),
+    service="tiktok",
+    headers={},
+)
+_GIF_RECORD = TunnelRecord(
+    plan=TunnelPlan(processing="gif", urls=(CDN,), filename="twitter_1.gif"),
+    service="twitter",
+    headers={},
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "record"),
+    [
+        pytest.param("remux", _ffmpeg_record("remux", (CDN,)), id="remux"),
+        pytest.param("convert_audio", _AUDIO_RECORD, id="audio"),
+        pytest.param("convert_gif", _GIF_RECORD, id="gif"),
+    ],
+)
+def test_ffmpeg_routes_get_the_lifespan_slots(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    record: TunnelRecord,
+) -> None:
+    seen: list[FfmpegSlots] = []
+
+    async def fake(
+        client: httpx.AsyncClient, record: TunnelRecord, *, slots: FfmpegSlots
+    ) -> Response:
+        seen.append(slots)
+        return Response(status_code=200)
+
+    monkeypatch.setattr(app_module, name, fake)
+    client.get(_tunnel(record=record))
+    assert seen == [app.state.ffmpeg_slots]  # one shared pool, not one per request
+
+
+def test_proxy_ignores_the_ffmpeg_cap(client: TestClient) -> None:
+    # Proxying is cheap network I/O: it must work while every ffmpeg slot is taken.
+    slots = app.state.ffmpeg_slots
+
+    async def take_all() -> list[bool]:
+        return [await slots.acquire() for _ in range(MAX_FFMPEG_PROCESSES)]
+
+    assert all(asyncio.run(take_all()))
+    try:
+        with respx.mock(assert_all_called=True) as router:
+            router.get(CDN).mock(return_value=httpx.Response(200, content=BODY))
+            response = client.get(_tunnel())
+        assert response.status_code == 200
+        assert response.content == BODY
+    finally:
+        for _ in range(MAX_FFMPEG_PROCESSES):
+            slots.release()

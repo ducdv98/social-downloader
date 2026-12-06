@@ -20,6 +20,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import Response
 from starlette.types import Message, Scope
@@ -28,7 +29,7 @@ from social_downloader.api import tunnel as tunnel_module
 from social_downloader.api.tunnel import convert_gif
 from social_downloader.domain.action import AudioSettings, ProcessingType, TunnelPlan
 from social_downloader.domain.tunnel import TunnelRecord
-from social_downloader.infra.ffmpeg import FFMPEG_BINARY
+from social_downloader.infra.ffmpeg import FFMPEG_BINARY, FfmpegSlots
 from social_downloader.infra.ffmpeg_args import GIF_FILTER
 from social_downloader.infra.http import GENERIC_USER_AGENT
 
@@ -89,8 +90,9 @@ async def _read(response: Response) -> bytes:
 
 def _convert_and_read(record: TunnelRecord) -> tuple[Response, bytes]:
     async def scenario() -> tuple[Response, bytes]:
-        response = await convert_gif(record)
-        return response, await _read(response)
+        async with httpx.AsyncClient() as client:
+            response = await convert_gif(client, record, slots=FfmpegSlots())
+            return response, await _read(response)
 
     return asyncio.run(scenario())
 
@@ -109,12 +111,23 @@ def render_spy(monkeypatch: pytest.MonkeyPatch) -> _RenderSpy:
     spy = _RenderSpy()
 
     async def fake_render(
-        args: Sequence[str], filename: str, *, binary: str = FFMPEG_BINARY
+        args: Sequence[str],
+        filename: str,
+        *,
+        slots: FfmpegSlots,
+        estimated_length: int | None = None,
+        binary: str = FFMPEG_BINARY,
     ) -> Response:
         spy.calls.append((list(args), filename, binary))
         return Response(status_code=200, content=b"rendered")
 
+    async def no_estimate(
+        client: httpx.AsyncClient, record: TunnelRecord, multiplier: float
+    ) -> int | None:
+        return None  # no HEAD request to a real CDN from a guard test
+
     monkeypatch.setattr(tunnel_module, "render", fake_render)
+    monkeypatch.setattr(tunnel_module, "estimate_tunnel_length", no_estimate)
     return spy
 
 

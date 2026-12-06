@@ -20,6 +20,8 @@ APP_USER_AGENT: Final = (
     "(+https://github.com/ducdv98/social-downloader)"
 )
 
+PROBE_TIMEOUT: Final = httpx.Timeout(3.0)
+
 
 def upstream_headers(
     extractor_headers: Mapping[str, str], service: str, range_header: str | None
@@ -36,3 +38,25 @@ def upstream_headers(
 def create_http_client() -> httpx.AsyncClient:
     cookies_jar = CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
     return httpx.AsyncClient(timeout=HTTP_TIMEOUT, cookies=cookies_jar)
+
+
+async def probe_length(
+    client: httpx.AsyncClient, url: str, headers: Mapping[str, str]
+) -> int | None:
+    try:
+        response = await client.head(
+            url, headers=headers, timeout=PROBE_TIMEOUT, follow_redirects=True
+        )
+    except httpx.HTTPError:
+        return None
+
+    if response.status_code != 200:
+        return None
+
+    content_length = response.headers.get("content-length")
+    if content_length is None:
+        return None
+    try:
+        return int(content_length)
+    except ValueError:
+        return None

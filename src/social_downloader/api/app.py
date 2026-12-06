@@ -43,6 +43,7 @@ from social_downloader.domain.tunnel import TunnelRecord, TunnelRejected
 from social_downloader.domain.url import SERVICES, Extracted, extract, normalize_url
 from social_downloader.extractors.registry import build_registry
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
+from social_downloader.infra.ffmpeg import FfmpegSlots
 from social_downloader.infra.http import create_http_client
 from social_downloader.infra.memory_store import MemoryStore
 from social_downloader.services.resolve import resolve
@@ -109,6 +110,13 @@ def get_hmac_key(request: Request) -> bytes:
     if not isinstance(hmac_key, bytes):
         raise RuntimeError("No HMAC key in app.state: did the lifespan run?")
     return hmac_key
+
+
+def get_ffmpeg_slots(request: Request) -> FfmpegSlots:
+    slots = getattr(request.app.state, "ffmpeg_slots", None)
+    if not isinstance(slots, FfmpegSlots):
+        raise RuntimeError("No ffmpeg slots in app.state: did the lifespan run?")
+    return slots
 
 
 def get_resolver(
@@ -189,6 +197,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         app.state.extractors = build_registry(client)
         app.state.tunnel_store = MemoryStore()
         app.state.hmac_key = secrets.token_bytes(HMAC_KEY_MIN_BYTES)
+        app.state.ffmpeg_slots = FfmpegSlots()
         yield
 
 
@@ -257,6 +266,7 @@ async def tunnel(
     client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
     store: Annotated[Store, Depends(get_tunnel_store)],
     hmac_key: Annotated[bytes, Depends(get_hmac_key)],
+    slots: Annotated[FfmpegSlots, Depends(get_ffmpeg_slots)],
 ) -> Response:
     query = dict(request.query_params)
     if has_valid_shape(query) and query.get("p"):
@@ -271,11 +281,11 @@ async def tunnel(
         case "proxy":
             return await proxy(client, result, request.headers.get("range"))
         case "merge" | "remux" | "mute":
-            return await remux(result)
+            return await remux(client, result, slots=slots)
         case "audio":
-            return await convert_audio(result)
+            return await convert_audio(client, result, slots=slots)
         case "gif":
-            return await convert_gif(result)
+            return await convert_gif(client, result, slots=slots)
         case _:
             assert_never(result.plan.processing)
 

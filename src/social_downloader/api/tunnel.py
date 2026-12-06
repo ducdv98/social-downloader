@@ -9,19 +9,28 @@ from fastapi import Response
 from fastapi.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
+from social_downloader.domain.estimate import (
+    AUDIO_OVERHEAD,
+    GIF_MULTIPLIER,
+    REMUX_MULTIPLIER,
+    audio_multiplier,
+    estimate_length,
+)
 from social_downloader.domain.tunnel import TunnelRecord
 from social_downloader.infra.ffmpeg import (
     CHUNK_BYTES,
     FFMPEG_BINARY,
     FfmpegProcess,
+    FfmpegSlots,
     iter_output,
     start_ffmpeg,
     stop_ffmpeg,
 )
 from social_downloader.infra.ffmpeg_args import audio_args, gif_args, remux_args
-from social_downloader.infra.http import upstream_headers
+from social_downloader.infra.http import probe_length, upstream_headers
 
 _COPIED_HEADERS: Final = ("accept-ranges", "content-type", "content-length")
+BUSY_RETRY_AFTER: Final = "5"  # seconds, sent with 503
 
 
 class _ProxyResponse(StreamingResponse):
@@ -41,18 +50,26 @@ class _ProxyResponse(StreamingResponse):
 
 class _FfmpegResponse(StreamingResponse):
     def __init__(
-        self, ffmpeg: FfmpegProcess, first: bytes, headers: Mapping[str, str]
+        self,
+        ffmpeg: FfmpegProcess,
+        first: bytes,
+        headers: Mapping[str, str],
+        slots: FfmpegSlots,
     ) -> None:
         super().__init__(
             iter_output(ffmpeg.stdout, first), headers=headers, status_code=200
         )
         self.ffmpeg = ffmpeg
+        self.slots = slots
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
             await super().__call__(scope, receive, send)
         finally:
-            await stop_ffmpeg(self.ffmpeg.process)
+            try:
+                await stop_ffmpeg(self.ffmpeg.process)
+            finally:
+                self.slots.release()
 
 
 def content_disposition(filename: str) -> str:
@@ -66,11 +83,21 @@ def content_disposition(filename: str) -> str:
 
 
 async def render(
-    args: Sequence[str], filename: str, *, binary: str = FFMPEG_BINARY
+    args: Sequence[str],
+    filename: str,
+    *,
+    slots: FfmpegSlots,
+    estimated_length: int | None = None,
+    binary: str = FFMPEG_BINARY,
 ) -> Response:
+    acquired = await slots.acquire()
+    if not acquired:
+        return Response(status_code=503, headers={"retry-after": BUSY_RETRY_AFTER})
+
     try:
         ffmpeg = await start_ffmpeg(args, binary=binary)
     except OSError:
+        slots.release()
         return Response(status_code=500)
 
     handed_over = False
@@ -81,13 +108,19 @@ async def render(
 
         headers: dict[str, str] = {
             "content-disposition": content_disposition(filename),
+            "estimated-content-length": str(estimated_length)
+            if estimated_length is not None
+            else "-1",
         }
-        response = _FfmpegResponse(ffmpeg, first, headers)
+        response = _FfmpegResponse(ffmpeg, first, headers, slots)
         handed_over = True
         return response
     finally:
         if not handed_over:
-            await stop_ffmpeg(ffmpeg.process)
+            try:
+                await stop_ffmpeg(ffmpeg.process)
+            finally:
+                slots.release()
 
 
 async def proxy(
@@ -119,7 +152,13 @@ async def proxy(
     )
 
 
-async def remux(record: TunnelRecord, *, binary: str = FFMPEG_BINARY) -> Response:
+async def remux(
+    client: httpx.AsyncClient,
+    record: TunnelRecord,
+    *,
+    slots: FfmpegSlots,
+    binary: str = FFMPEG_BINARY,
+) -> Response:
     expected = {"merge": 2, "remux": 1, "mute": 1}.get(record.plan.processing)
     if expected is None or len(record.plan.urls) != expected:
         return Response(status_code=500)
@@ -135,11 +174,24 @@ async def remux(record: TunnelRecord, *, binary: str = FFMPEG_BINARY) -> Respons
     )
     if args is None:
         return Response(status_code=500)
-    return await render(args, record.plan.filename, binary=binary)
+    estimated_length = await estimate_tunnel_length(
+        client, record, multiplier=REMUX_MULTIPLIER
+    )
+    return await render(
+        args,
+        record.plan.filename,
+        binary=binary,
+        estimated_length=estimated_length,
+        slots=slots,
+    )
 
 
 async def convert_audio(
-    record: TunnelRecord, *, binary: str = FFMPEG_BINARY
+    client: httpx.AsyncClient,
+    record: TunnelRecord,
+    *,
+    slots: FfmpegSlots,
+    binary: str = FFMPEG_BINARY,
 ) -> Response:
     audio = record.plan.audio
 
@@ -157,11 +209,26 @@ async def convert_audio(
     )
     if args is None:
         return Response(status_code=500)
+    estimated_length = await estimate_tunnel_length(
+        client, record, multiplier=audio_multiplier(audio) * AUDIO_OVERHEAD
+    )
 
-    return await render(args, record.plan.filename, binary=binary)
+    return await render(
+        args,
+        record.plan.filename,
+        binary=binary,
+        estimated_length=estimated_length,
+        slots=slots,
+    )
 
 
-async def convert_gif(record: TunnelRecord, *, binary: str = FFMPEG_BINARY) -> Response:
+async def convert_gif(
+    client: httpx.AsyncClient,
+    record: TunnelRecord,
+    *,
+    slots: FfmpegSlots,
+    binary: str = FFMPEG_BINARY,
+) -> Response:
     if record.plan.processing != "gif" or len(record.plan.urls) != 1:
         return Response(status_code=500)
 
@@ -170,5 +237,26 @@ async def convert_gif(record: TunnelRecord, *, binary: str = FFMPEG_BINARY) -> R
     args = gif_args(record.plan.urls[0], headers=headers)
     if args is None:
         return Response(status_code=500)
+    estimated_length = await estimate_tunnel_length(
+        client, record, multiplier=GIF_MULTIPLIER
+    )
 
-    return await render(args, record.plan.filename, binary=binary)
+    return await render(
+        args,
+        record.plan.filename,
+        binary=binary,
+        estimated_length=estimated_length,
+        slots=slots,
+    )
+
+
+async def estimate_tunnel_length(
+    client: httpx.AsyncClient, record: TunnelRecord, multiplier: float
+) -> int | None:
+    if record.plan.is_hls:
+        return None
+    headers = upstream_headers(record.headers, record.service, None)
+    sizes = await anyio.gather(
+        *(probe_length(client, url, headers) for url in record.plan.urls)
+    )
+    return estimate_length(sizes, multiplier)

@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import metadata
 from typing import Annotated
@@ -14,8 +15,10 @@ from social_downloader.infra.http import (
     APP_USER_AGENT,
     GENERIC_USER_AGENT,
     HTTP_TIMEOUT,
+    PROBE_TIMEOUT,
     SERVICE_HEADERS,
     create_http_client,
+    probe_length,
     upstream_headers,
 )
 
@@ -302,3 +305,121 @@ def test_upstream_headers_returns_a_new_dict() -> None:
     assert headers is not extractor_headers
     assert extractor_headers == {"cookie": "tt=1"}  # the record's value is untouched
     assert SERVICE_HEADERS["tiktok"] == {"referer": "https://www.tiktok.com/"}
+
+
+# --- probe_length -------------------------------------------------------------------
+#
+# cobalt: stream/internal.js lines 158-192 (`probeInternalTunnel`). One HEAD request,
+# 3 seconds, redirects followed, status must be exactly 200, content-length must be a
+# number. Any failure gives None (cobalt: an empty `catch {}` returns undefined).
+# probe_length reports the raw number, so "0" gives 0: estimate_length rejects it.
+
+PROBE_URL = "https://cdn.example/v.mp4"
+PROBE_REDIRECT_URL = "https://cdn2.example/v.mp4"
+
+
+def _run_probe(
+    mock: httpx.Response | Exception, headers: Mapping[str, str] | None = None
+) -> tuple[int | None, respx.Route]:
+    async def scenario() -> int | None:
+        async with httpx.AsyncClient() as client:
+            return await probe_length(client, PROBE_URL, headers or {})
+
+    with respx.mock(assert_all_called=True) as router:
+        route = router.head(PROBE_URL)
+        if isinstance(mock, Exception):
+            route.mock(side_effect=mock)
+        else:
+            route.mock(return_value=mock)
+        result = asyncio.run(scenario())
+    return result, route
+
+
+# (response, expected)
+PROBE_CASES = [
+    pytest.param(
+        httpx.Response(200, headers={"content-length": "1234"}), 1234, id="200"
+    ),
+    pytest.param(
+        httpx.Response(200, headers={"content-length": "0"}), 0, id="200 with zero"
+    ),
+    pytest.param(httpx.Response(200), None, id="200 without content-length"),
+    pytest.param(
+        httpx.Response(200, headers={"content-length": "abc"}),
+        None,
+        id="content-length is not a number",
+    ),
+    pytest.param(
+        httpx.Response(200, headers={"content-length": "12.5"}),
+        None,
+        id="content-length is not an int",
+    ),
+    pytest.param(
+        httpx.Response(200, headers={"content-length": ""}),
+        None,
+        id="content-length is empty",
+    ),
+    pytest.param(
+        httpx.Response(206, headers={"content-length": "1234"}),
+        None,
+        id="206: only 200 counts, as in cobalt",
+    ),
+    pytest.param(httpx.Response(403), None, id="403"),
+    pytest.param(httpx.Response(404), None, id="404"),
+    pytest.param(httpx.Response(405), None, id="405: the CDN refuses HEAD"),
+    pytest.param(httpx.Response(500), None, id="500"),
+]
+
+
+@pytest.mark.parametrize(("response", "expected"), PROBE_CASES)
+def test_probe_length(response: httpx.Response, expected: int | None) -> None:
+    result, _ = _run_probe(response)
+    assert result == expected
+
+
+# (exception the transport raises)
+PROBE_ERROR_CASES = [
+    pytest.param(httpx.ConnectTimeout("too slow"), id="connect timeout"),
+    pytest.param(httpx.ReadTimeout("too slow"), id="read timeout"),
+    pytest.param(httpx.ConnectError("refused"), id="connection refused"),
+    pytest.param(httpx.RemoteProtocolError("garbage"), id="broken response"),
+]
+
+
+@pytest.mark.parametrize("error", PROBE_ERROR_CASES)
+def test_probe_length_network_error_gives_none(error: Exception) -> None:
+    result, _ = _run_probe(error)
+    assert result is None
+
+
+def test_probe_sends_head_with_the_given_headers() -> None:
+    headers = {"cookie": "tt=1", "accept-encoding": "identity"}
+    _, route = _run_probe(httpx.Response(200, headers={"content-length": "1"}), headers)
+    request = route.calls.last.request
+    assert request.method == "HEAD"
+    assert request.headers["cookie"] == "tt=1"
+    assert request.headers["accept-encoding"] == "identity"
+
+
+def test_probe_timeout_is_three_seconds() -> None:
+    assert PROBE_TIMEOUT == httpx.Timeout(3.0)
+
+
+def test_probe_passes_its_own_timeout() -> None:
+    # The shared client waits 10 s; a probe must give up after 3 s (cobalt:
+    # AbortSignal.timeout(3000)), because the response headers wait for it.
+    _, route = _run_probe(httpx.Response(200, headers={"content-length": "1"}))
+    timeout = route.calls.last.request.extensions["timeout"]
+    assert timeout == {"connect": 3.0, "read": 3.0, "write": 3.0, "pool": 3.0}
+
+
+def test_probe_follows_redirects() -> None:
+    # cobalt: maxRedirections: 16. CDNs often redirect to a regional edge.
+    async def scenario() -> int | None:
+        async with httpx.AsyncClient() as client:
+            return await probe_length(client, PROBE_URL, {})
+
+    with respx.mock(assert_all_called=True) as router:
+        router.head(PROBE_URL).respond(302, headers={"location": PROBE_REDIRECT_URL})
+        router.head(PROBE_REDIRECT_URL).respond(200, headers={"content-length": "42"})
+        assert asyncio.run(scenario()) == 42

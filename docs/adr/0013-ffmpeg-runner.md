@@ -105,3 +105,29 @@ while no header has gone out. The response headers are `Connection`,
   `GET /tunnel`.
 - The tests need the real ffmpeg binary and are skipped without it, so CI must
   install ffmpeg for them to run.
+
+## Amendment (2026-12-07): `stop_ffmpeg` drains stdout while it stops ffmpeg
+The decision above avoided the full-pipe deadlock for stderr (`DEVNULL`) but not
+for stdout. When the client leaves, nobody reads stdout any more: the OS pipe
+(64 KiB) and the `StreamReader` buffer fill up, and asyncio stops reading the pipe.
+`process.wait()` returns only once the process has exited *and* its pipes are
+closed, and an unread pipe never closes. So `stop_ffmpeg` hung forever, even
+after `SIGKILL` (return code `-9`, `wait()` still pending). Python's documentation
+warns about this: "wait() can deadlock when using stdout=PIPE".
+
+Measured on 2026-12-07 with an endless GIF and no reader for 0.5 seconds: the old
+`stop_ffmpeg` hung (SIGKILL sent, never reaped); with stdout drained, ffmpeg
+finished its own clean exit in 0.02 seconds (return code 255). A blocked write
+also stopped ffmpeg from completing its clean exit after `SIGTERM`.
+
+The tests missed it because they stopped ffmpeg right after the stream ended,
+before the pipe filled. Phase 6, item 5b found it: a test that paused inside
+`stop_ffmpeg` hung, and with the new cap every hang would have leaked a slot for
+good (ADR 0017).
+
+Change: `stop_ffmpeg` starts `_discard(process.stdout)` (read `CHUNK_BYTES` at a
+time and throw it away until end of file) as a task when stdout is a pipe, then
+terminates, waits, kills and reaps as before, and finally awaits the drain task,
+all inside the same shield. The tests in `tests/test_ffmpeg.py` ("stop_ffmpeg with
+a full, unread stdout") cover a child that obeys `SIGTERM`, one that ignores it,
+and real ffmpeg; a hang fails them after 8 seconds instead of freezing the suite.

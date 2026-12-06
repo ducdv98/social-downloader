@@ -92,8 +92,8 @@ Take one step per session. Tick boxes as you go.
 - [x] Merge (video + audio, `-c copy`) and remux (ADR 0014)
 - [x] Mute and audio extraction (copy or re-encode, bitrate) (ADR 0016)
 - [x] GIF conversion
-- [ ] Concurrency cap (`asyncio.Semaphore`) and an estimated content length
-- [ ] Tests with real ffmpeg on tiny sample files
+- [x] Concurrency cap (`asyncio.BoundedSemaphore`, ADR 0017) and an estimated content length
+- [x] Tests with real ffmpeg on tiny sample files (already covered by the per-plan local CDN tests; remaining gaps in open question 43)
 
 ## Phase 7: Ops and security
 
