@@ -8,8 +8,10 @@ Every "/" inside the JSON is written as \\u002F, the same as on the real page.
 JSON only allows "/" inside strings, so this is safe, and it also means no
 string in the data can close the <script> tag early.
 
-Re-record from the repo root (GENERIC_USER_AGENT is in infra/http.py):
-    curl -sS -A "<GENERIC_USER_AGENT>" -o page.html \\
+Re-record from the repo root (APP_USER_AGENT is in infra/http.py; with the
+browser user agent, TikTok may answer a "Please wait..." challenge page instead,
+see ADR 0015):
+    curl -sS -A "<APP_USER_AGENT>" -o page.html \\
         https://www.tiktok.com/@i/video/<post id>
     uv run python tests/fixtures/tiktok/trim.py page.html \\
         tests/fixtures/tiktok/<name>.html

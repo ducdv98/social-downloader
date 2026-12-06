@@ -13,14 +13,13 @@ from social_downloader.domain.extractor import (
 from social_downloader.domain.language import convert_language_code
 from social_downloader.domain.options import OutputAudioFormat
 from social_downloader.domain.url import extract, normalize_url
-from social_downloader.infra.http import GENERIC_USER_AGENT
+from social_downloader.infra.http import APP_USER_AGENT
 
 PAGE_URL = "https://www.tiktok.com/@i/video/{post_id}"
 SHORT_URL = "https://vt.tiktok.com/{short_link}"
 
 _DATA_START = '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
 _DATA_END = "</script>"
-_SHORT_LINK_USER_AGENT: Final = GENERIC_USER_AGENT.partition(" Chrome/1")[0]
 _JPEG_MARKER: Final = ".jpeg?"
 
 _MP3_MARKER: Final = "mime_type=audio_mpeg"
@@ -169,7 +168,7 @@ class TikTokExtractor:
         try:
             response = await self.client.get(
                 SHORT_URL.format(short_link=short_link),
-                headers={"user-agent": _SHORT_LINK_USER_AGENT},
+                headers={"user-agent": APP_USER_AGENT},
                 follow_redirects=False,
             )
         except httpx.HTTPError:
@@ -200,7 +199,7 @@ class TikTokExtractor:
         try:
             response = await self.client.get(
                 PAGE_URL.format(post_id=post_id),
-                headers={"user-agent": GENERIC_USER_AGENT},
+                headers={"user-agent": APP_USER_AGENT},
             )
         except httpx.HTTPError:
             return ExtractError(ErrorCode.FETCH_FAIL)

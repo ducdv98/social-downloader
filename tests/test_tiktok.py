@@ -27,7 +27,7 @@ from social_downloader.domain.extractor import (
 )
 from social_downloader.domain.options import OutputAudioFormat
 from social_downloader.extractors.tiktok import PAGE_URL, SHORT_URL, TikTokExtractor
-from social_downloader.infra.http import GENERIC_USER_AGENT
+from social_downloader.infra.http import APP_USER_AGENT
 
 type Handler = Callable[[httpx.Request], httpx.Response]
 
@@ -163,18 +163,13 @@ def test_page_url_constant() -> None:
     assert PAGE_URL.format(post_id=POST_ID) == PAGE
 
 
-def test_sends_a_browser_user_agent() -> None:
-    # Without it TikTok serves a page with no data. cobalt: config.js:9.
+def test_sends_the_app_user_agent() -> None:
+    # Deviation from upstream cobalt (ADR 0015), following its unmerged PR #1514:
+    # with the browser user agent, TikTok's WAF answers a 1,462-byte challenge
+    # page instead of the video page (seen on 2026-12-06).
     seen: list[httpx.Request] = []
     _run(_spy(seen))
-    assert seen[0].headers["user-agent"] == GENERIC_USER_AGENT
-
-
-def test_generic_user_agent_matches_cobalt() -> None:
-    assert GENERIC_USER_AGENT == (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
-    )
+    assert seen[0].headers["user-agent"] == APP_USER_AGENT
 
 
 def test_photo_link_still_requests_the_video_page() -> None:
@@ -1012,10 +1007,6 @@ def test_cookie_headers(set_cookies: tuple[str, ...], expected: dict[str, str]) 
 
 SHORT_LINK = "ZSabc123"
 SHORT = f"https://vt.tiktok.com/{SHORT_LINK}"
-# GENERIC_USER_AGENT cut before " Chrome/1" (cobalt line 18)
-TRUNCATED_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)"
-)
 # A long link to the same post. Its path differs from PAGE (/@i/video/...), so
 # the fake site can tell "followed the redirect" apart from "built PAGE_URL".
 LONG = f"https://www.tiktok.com/@fatfatmillycat/video/{POST_ID}"
@@ -1075,14 +1066,9 @@ def test_short_link_hop_then_page() -> None:
     )
     assert result == RESULT
     assert [(r.method, str(r.url)) for r in seen] == [("GET", SHORT), ("GET", PAGE)]
-    # the short-link hop sends the cut user agent, the page the full one
-    assert seen[0].headers["user-agent"] == TRUNCATED_USER_AGENT
-    assert seen[1].headers["user-agent"] == GENERIC_USER_AGENT
-
-
-def test_truncated_user_agent_is_a_prefix_of_the_generic_one() -> None:
-    # derived from GENERIC_USER_AGENT, so the two cannot drift apart
-    assert GENERIC_USER_AGENT.startswith(TRUNCATED_USER_AGENT + " Chrome/1")
+    # both hops send the app user agent (ADR 0015; cobalt PR #1514 changes both)
+    assert seen[0].headers["user-agent"] == APP_USER_AGENT
+    assert seen[1].headers["user-agent"] == APP_USER_AGENT
 
 
 def test_post_id_skips_the_short_link_hop() -> None:

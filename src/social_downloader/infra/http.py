@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from http.cookiejar import CookieJar, DefaultCookiePolicy
+from importlib import metadata
 from typing import Final
 
 import httpx
@@ -13,6 +14,11 @@ GENERIC_USER_AGENT: Final = (
 SERVICE_HEADERS: Final[Mapping[str, Mapping[str, str]]] = {
     "tiktok": {"referer": "https://www.tiktok.com/"},
 }
+
+APP_USER_AGENT: Final = (
+    f"social-downloader/{metadata.version('social-downloader')} "
+    "(+https://github.com/ducdv98/social-downloader)"
+)
 
 
 def upstream_headers(

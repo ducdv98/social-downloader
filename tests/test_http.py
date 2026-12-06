@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import dataclass
+from importlib import metadata
 from typing import Annotated
 
 import httpx
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from social_downloader.api.app import app, get_http_client, lifespan
 from social_downloader.infra.http import (
+    APP_USER_AGENT,
     GENERIC_USER_AGENT,
     HTTP_TIMEOUT,
     SERVICE_HEADERS,
@@ -184,6 +186,38 @@ def test_each_startup_creates_a_new_client() -> None:
     assert first is not second
     assert first.is_closed
     assert second.is_closed
+
+
+# --- user agents -------------------------------------------------------------------
+#
+# GENERIC_USER_AGENT is cobalt's browser user agent (config.js:9). The tunnel
+# sends it to every CDN (itunnel.js), and the Twitter extractor sends it too.
+# APP_USER_AGENT is our version of cobalt's cobaltUserAgent (config.js:10). The
+# TikTok extractor sends it, because TikTok's WAF challenges a browser user agent
+# coming from a low-reputation IP (ADR 0015, cobalt PR #1514).
+
+
+def test_generic_user_agent_matches_cobalt() -> None:
+    assert GENERIC_USER_AGENT == (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+    )
+
+
+def test_app_user_agent_value() -> None:
+    # the version comes from the installed package, so it can't drift from
+    # pyproject.toml (the same source as GET / in api/app.py)
+    version = metadata.version("social-downloader")
+    assert APP_USER_AGENT == (
+        f"social-downloader/{version} (+https://github.com/ducdv98/social-downloader)"
+    )
+
+
+def test_app_user_agent_is_not_browser_like() -> None:
+    # The whole point of the fix: PR #1514 reports that any user agent without
+    # "Mozilla/5.0" gets through. Guards against someone "tidying" it back.
+    assert "Mozilla/5.0" not in APP_USER_AGENT
+    assert APP_USER_AGENT.startswith("social-downloader/")
 
 
 # --- upstream_headers --------------------------------------------------------------
