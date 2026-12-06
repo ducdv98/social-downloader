@@ -450,15 +450,23 @@ def test_twitter_photo_gives_a_tunnel(client: TestClient) -> None:
     assert body["filename"].startswith("twitter_1815960083475423235.")
 
 
-def test_twitter_gif_needs_a_tunnel(client: TestClient) -> None:
-    # convertGif defaults to true, so the GIF must be converted: a tunnel.
+def test_twitter_gif_gives_a_gif_tunnel(client: TestClient) -> None:
+    # convertGif defaults to true, so the GIF must be converted: a tunnel to
+    # convert_gif (Phase 6, item 4). Following it would run the real ffmpeg, which
+    # test_tunnel_gif.py covers.
     response = _post_tweet(
         client,
         "https://x.com/thelastromances/status/1897839691212202479",
         "1897839691212202479",
     )
-    assert response.status_code == 400
-    assert response.json() == _error("service.tunnel_unsupported")
+    assert response.status_code == 200
+    body = response.json()
+    assert body == {
+        "status": "tunnel",
+        "url": body["url"],
+        "filename": "twitter_1897839691212202479.gif",
+    }
+    assert body["url"].startswith(TUNNEL_PREFIX)
 
 
 def test_twitter_gif_without_conversion_redirects(client: TestClient) -> None:

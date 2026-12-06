@@ -18,7 +18,7 @@ from social_downloader.infra.ffmpeg import (
     start_ffmpeg,
     stop_ffmpeg,
 )
-from social_downloader.infra.ffmpeg_args import audio_args, remux_args
+from social_downloader.infra.ffmpeg_args import audio_args, gif_args, remux_args
 from social_downloader.infra.http import upstream_headers
 
 _COPIED_HEADERS: Final = ("accept-ranges", "content-type", "content-length")
@@ -155,6 +155,19 @@ async def convert_audio(
         copy=audio.copy,
         headers=headers,
     )
+    if args is None:
+        return Response(status_code=500)
+
+    return await render(args, record.plan.filename, binary=binary)
+
+
+async def convert_gif(record: TunnelRecord, *, binary: str = FFMPEG_BINARY) -> Response:
+    if record.plan.processing != "gif" or len(record.plan.urls) != 1:
+        return Response(status_code=500)
+
+    headers = upstream_headers(record.headers, record.service, None)
+
+    args = gif_args(record.plan.urls[0], headers=headers)
     if args is None:
         return Response(status_code=500)
 

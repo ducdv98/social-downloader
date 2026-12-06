@@ -4,7 +4,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from importlib import metadata
-from typing import Annotated, Final
+from typing import Annotated, Final, assert_never
 
 import httpx
 from fastapi import Depends, FastAPI, Request, Response
@@ -27,7 +27,7 @@ from social_downloader.api.schemas import (
     ResponseModel,
     TunnelResponse,
 )
-from social_downloader.api.tunnel import convert_audio, proxy, remux
+from social_downloader.api.tunnel import convert_audio, convert_gif, proxy, remux
 from social_downloader.domain.action import (
     DecideOptions,
     PickerPlan,
@@ -55,7 +55,7 @@ from social_downloader.services.tunnel import (
 _JSON_MEDIA_TYPE = re.compile(r"application/json(; charset=utf-8)?")
 _MAX_BODY_BYTES = 1024
 _TUNNELED: Final[frozenset[ProcessingType]] = frozenset(
-    {"proxy", "merge", "remux", "mute", "audio"}
+    {"proxy", "merge", "remux", "mute", "audio", "gif"}
 )
 
 type Resolver = Callable[[ApiRequest, Extracted], Awaitable[tuple[int, ResponseModel]]]
@@ -274,8 +274,10 @@ async def tunnel(
             return await remux(result)
         case "audio":
             return await convert_audio(result)
+        case "gif":
+            return await convert_gif(result)
         case _:
-            return Response(status_code=500)
+            assert_never(result.plan.processing)
 
 
 @app.get("/")

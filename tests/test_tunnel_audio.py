@@ -150,7 +150,7 @@ REFUSED_CASES = [
     pytest.param(_record("proxy"), id="proxy is not convert_audio's job"),
     pytest.param(_record("remux", filename="x.mp4"), id="remux"),
     pytest.param(_record("mute", filename="x_mute.mp4"), id="mute"),
-    pytest.param(_record("gif", filename="x.gif"), id="gif waits for item 4"),
+    pytest.param(_record("gif", filename="x.gif"), id="gif is convert_gif's job"),
     pytest.param(
         _record(headers={"cookie": "c=1\r\nX-Evil: 1"}), id="CRLF in a record header"
     ),

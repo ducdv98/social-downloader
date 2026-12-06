@@ -1288,17 +1288,41 @@ def test_audio_plan_gives_a_tunnel(
     )
 
 
-# Plans that still need ffmpeg work from item 4 (or local processing) answer
-# tunnel_unsupported (ADR 0005).
+# Phase 6, item 4: a gif plan gets a tunnel, with ".gif" in its name.
+def test_gif_plan_gives_a_tunnel() -> None:
+    result = ExtractResult(
+        url=PROXY_CDN, filename="f.mp4", audio_filename="f_audio", is_gif=True
+    )
+    store = MemoryStore()
+    resolver = _real_resolver({"twitter": FixedExtractor(result)}, store)
+    status, body = _resolve(resolver)
+    assert status == 200
+    assert isinstance(body, TunnelResponse)
+    assert body.filename == "f.gif"
+    assert _stored_record(store, body) == TunnelRecord(
+        plan=TunnelPlan(processing="gif", urls=(PROXY_CDN,), filename="f.gif"),
+        service="twitter",
+        headers=result.headers,
+    )
+
+
+def test_gif_without_conversion_is_not_a_gif_tunnel() -> None:
+    # convertGif off: the gif branch is skipped and the mp4 is a plain redirect.
+    result = ExtractResult(
+        url=PROXY_CDN, filename="f.mp4", audio_filename="f_audio", is_gif=True
+    )
+    store = MemoryStore()
+    resolver = _real_resolver({"twitter": FixedExtractor(result)}, store)
+    status, body = _resolve(resolver, {"convertGif": False})
+    assert status == 200
+    assert body == RedirectResponse(url=PROXY_CDN, filename="f.mp4")
+    assert len(store) == 0
+
+
+# Only local processing still answers tunnel_unsupported (ADR 0005); gif left this
+# list in item 4. Every ProcessingType is tunneled now.
 # (extract result, request fields)
 STILL_UNSUPPORTED_CASES = [
-    pytest.param(
-        ExtractResult(
-            url=PROXY_CDN, filename="f.mp4", audio_filename="f_audio", is_gif=True
-        ),
-        {},
-        id="gif",
-    ),
     pytest.param(
         PROXY_RESULT,
         {"localProcessing": "forced"},

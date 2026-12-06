@@ -7,6 +7,9 @@ deviations are in ADR 0014: per-input `-headers` and `-protocol_whitelist`,
 audio_args: cobalt's `convertAudio` (stream/ffmpeg.js lines 155-190). The deviations
 are in ADR 0016: an explicit encoder for every format, and the m4a movflags that
 cobalt's `'mp4a'` typo never adds.
+
+gif_args: cobalt's `convertGif` (stream/ffmpeg.js lines 192-209), with our input
+group in front (ADR 0014).
 """
 
 from collections.abc import Mapping
@@ -18,10 +21,12 @@ from social_downloader.domain.options import AudioBitrate, OutputAudioFormat
 from social_downloader.infra.ffmpeg_args import (
     AUDIO_ENCODERS,
     AUDIO_MUXERS,
+    GIF_FILTER,
     MOVFLAGS,
     MUXERS,
     PROTOCOL_WHITELIST,
     audio_args,
+    gif_args,
     header_block,
     remux_args,
 )
@@ -676,3 +681,75 @@ def test_audio_args_options_are_keyword_only() -> None:
     call: Any = audio_args
     with pytest.raises(TypeError):
         call(VIDEO, "mp3", "128", False, HEADERS)
+
+
+# --- gif_args (Phase 6, item 4) -------------------------------------------------------
+
+
+def test_gif_filter_is_cobalts() -> None:
+    # stream/ffmpeg.js line 197, character for character.
+    assert GIF_FILTER == (
+        "scale=-1:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
+    )
+
+
+def test_gif_args() -> None:
+    assert gif_args(VIDEO, headers=HEADERS) == [
+        *IN_VIDEO,
+        "-vf", GIF_FILTER,
+        "-loop", "0",
+        "-f", "gif", "pipe:1",
+    ]  # fmt: skip
+
+
+def test_gif_args_have_no_codec_map_or_movflags() -> None:
+    # The gif muxer picks the gif encoder, and a gif has no audio to drop or map.
+    args = gif_args(VIDEO, headers=HEADERS)
+    assert args is not None
+    for option in ("-c:v", "-c:a", "-map", "-an", "-vn", "-movflags"):
+        assert option not in args
+    assert args.count("-i") == 1
+
+
+def test_gif_args_output_options_come_after_the_input() -> None:
+    # An option after pipe:1 would be ignored; one before -i would apply to the input.
+    args = gif_args(VIDEO, headers=HEADERS)
+    assert args is not None
+    assert args.index("-i") < args.index("-vf") < args.index("-f")
+    assert args.index("-loop") < args.index("-f")
+    assert args[-1] == "pipe:1"
+
+
+def test_gif_args_without_headers() -> None:
+    args = gif_args(VIDEO, headers={})
+    assert args is not None
+    assert args[:4] == [*WL, "-i", VIDEO]
+    assert "-headers" not in args
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param({"cookie": "c=1\r\nX-Evil: 1"}, id="CRLF in a value"),
+        pytest.param({"cookie": "c=1\nX-Evil: 1"}, id="LF in a value"),
+        pytest.param({"x\rcookie": "c=1"}, id="CR in a name"),
+    ],
+)
+def test_gif_args_refuse_a_bad_header(headers: dict[str, str]) -> None:
+    # The same header-injection guard as remux_args and audio_args.
+    assert gif_args(VIDEO, headers=headers) is None
+
+
+def test_gif_args_returns_a_new_list_each_time() -> None:
+    first = gif_args(VIDEO, headers=HEADERS)
+    assert first is not None
+    first.append("garbage")
+    second = gif_args(VIDEO, headers=HEADERS)
+    assert second is not None
+    assert "garbage" not in second
+
+
+def test_gif_args_headers_are_keyword_only() -> None:
+    call: Any = gif_args
+    with pytest.raises(TypeError):
+        call(VIDEO, HEADERS)

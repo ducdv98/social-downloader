@@ -21,6 +21,9 @@ AUDIO_ENCODERS: Final[Mapping[OutputAudioFormat, str]] = {
     "opus": "libopus",
     "m4a": "aac",
 }
+GIF_FILTER: Final = (
+    "scale=-1:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
+)
 
 
 def header_block(headers: Mapping[str, str]) -> str | None:
@@ -121,4 +124,16 @@ def audio_args(
     if fmt == "m4a":
         args += ["-movflags", MOVFLAGS]
     args += ["-f", AUDIO_MUXERS[fmt], "pipe:1"]
+    return args
+
+
+def gif_args(url: str, *, headers: Mapping[str, str]) -> list[str] | None:
+    block = header_block(headers)
+    if block is None:
+        return None
+
+    args = _input(url, block)
+    args += ["-vf", GIF_FILTER]
+    args += ["-loop", "0"]
+    args += ["-f", "gif", "pipe:1"]
     return args

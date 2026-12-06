@@ -274,7 +274,9 @@ def test_cdn_down_gives_500(client: TestClient) -> None:
 # --- dispatch on plan.processing (Phase 6) --------------------------------------------
 #
 # cobalt: stream/stream.js lines 9-26. merge, remux and mute go to ffmpeg's remux
-# (mute since item 3a), audio goes to convertAudio (item 3b); gif waits for item 4.
+# (mute since item 3a), audio goes to convertAudio (item 3b), gif goes to convertGif
+# (item 4). Every ProcessingType now has a handler, so the dispatch ends with
+# assert_never instead of a 500.
 
 
 def _ffmpeg_record(processing: ProcessingType, urls: tuple[str, ...]) -> TunnelRecord:
@@ -378,21 +380,74 @@ def test_remux_plans_do_not_go_to_convert_audio(
     assert remux_calls == [record]
 
 
-@pytest.mark.parametrize("processing", ["gif"])
-def test_processing_without_a_handler_gives_500(
+@pytest.fixture
+def gif_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
+    """Replace the convert_gif that api/app.py imported, and record each call."""
+    calls: list[TunnelRecord] = []
+
+    async def fake_convert_gif(record: TunnelRecord) -> Response:
+        calls.append(record)
+        return Response(status_code=200, content=b"gif bytes")
+
+    monkeypatch.setattr(app_module, "convert_gif", fake_convert_gif)
+    return calls
+
+
+def test_gif_goes_to_convert_gif(
     client: TestClient,
     remux_calls: list[TunnelRecord],
     audio_calls: list[TunnelRecord],
-    processing: ProcessingType,
+    gif_calls: list[TunnelRecord],
 ) -> None:
+    record = TunnelRecord(
+        plan=TunnelPlan(processing="gif", urls=(CDN,), filename="twitter_1.gif"),
+        service="twitter",
+        headers={},
+    )
     with respx.mock(assert_all_called=False) as router:
         cdn_route = router.get(CDN).mock(return_value=httpx.Response(200, content=BODY))
-        response = client.get(_tunnel(record=_ffmpeg_record(processing, (CDN,))))
-    assert response.status_code == 500
-    assert response.content == b""
+        response = client.get(_tunnel(record=record))
+    assert response.status_code == 200
+    assert response.content == b"gif bytes"
+    assert gif_calls == [record]  # the whole record survived the store
     assert remux_calls == []
     assert audio_calls == []
     assert not cdn_route.called  # not proxied either
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param(
+            _ffmpeg_record("merge", (CDN, "https://cdn.example/a.m4a")), id="merge"
+        ),
+        pytest.param(_ffmpeg_record("remux", (CDN,)), id="remux"),
+        pytest.param(_ffmpeg_record("mute", (CDN,)), id="mute"),
+        pytest.param(
+            TunnelRecord(
+                plan=TunnelPlan(
+                    processing="audio",
+                    urls=(CDN,),
+                    filename="tiktok_123_audio.mp3",
+                    audio=AudioSettings(format="mp3", bitrate="128", copy=False),
+                ),
+                service="tiktok",
+                headers={},
+            ),
+            id="audio",
+        ),
+    ],
+)
+def test_other_ffmpeg_plans_do_not_go_to_convert_gif(
+    client: TestClient,
+    remux_calls: list[TunnelRecord],
+    audio_calls: list[TunnelRecord],
+    gif_calls: list[TunnelRecord],
+    record: TunnelRecord,
+) -> None:
+    response = client.get(_tunnel(record=record))
+    assert response.status_code == 200
+    assert gif_calls == []
 
 
 def test_proxy_plan_does_not_go_to_remux(

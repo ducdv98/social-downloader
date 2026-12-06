@@ -128,7 +128,7 @@ REFUSED_CASES = [
         _record("mute", [f"{CDN}/v.mp4", f"{CDN}/a.m4a"]), id="mute with two urls"
     ),
     pytest.param(_record("mute", []), id="mute with no url"),
-    pytest.param(_record("gif", filename="x.gif"), id="gif waits for item 4"),
+    pytest.param(_record("gif", filename="x.gif"), id="gif is convert_gif's job"),
     pytest.param(_record("audio", filename="x.mp3"), id="audio waits for item 3"),
     pytest.param(_record(filename="tiktok_1.mov"), id="unknown container"),
     pytest.param(_record(filename="tiktok_1"), id="filename without an extension"),

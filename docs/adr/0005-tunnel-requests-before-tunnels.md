@@ -127,3 +127,25 @@ Consequences:
 - `downloadMode: "audio"` now gives a tunnel for Streamable and TikTok in every
   format (`mp3`, `ogg`, `wav`, `opus`, and `m4a` for `best` without a hint).
 - Item 4 (`gif`) is the last processing type to add to `_TUNNELED`.
+
+## Amendment (2026-12-06): gif plans tunnel
+Phase 6, item 4 serves `gif` plans with `convert_gif()` (cobalt's `convertGif`,
+`stream/ffmpeg.js` lines 192-209, with our input group from ADR 0014 in front):
+
+- `_TUNNELED` is now every `ProcessingType`: `proxy`, `merge`, `remux`, `mute`,
+  `audio`, `gif`. `GET /tunnel` sends `gif` to `convert_gif()`, which expects one
+  URL and answers 500 otherwise. The dispatch ends with `assert_never` instead of
+  a 500, so mypy fails if a new processing type has no handler. This is safe at
+  runtime because `TypeAdapter(TunnelRecord)` validates the `Literal` when the
+  record is read back from the store.
+- Every `LocalPlan`, and pickers with `proxy` entries, still give
+  `error.api.service.tunnel_unsupported`. A picker `gif` entry is still sent as
+  its plain mp4 (ADR 0008).
+
+Consequences:
+- A Twitter `animated_gif` with `convertGif: true` (the default) now gives a
+  tunnel that streams a looping GIF built with a palette made from the clip.
+- ffmpeg writes nothing until it has read the whole source, because `palettegen`
+  needs the last frame before `paletteuse` can draw the first one. The client
+  waits, and the frames are held in memory meanwhile. This is fine for Twitter's
+  short clips; a duration limit (Phase 7 settings) would bound it.
