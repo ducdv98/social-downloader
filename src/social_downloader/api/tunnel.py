@@ -18,7 +18,7 @@ from social_downloader.infra.ffmpeg import (
     start_ffmpeg,
     stop_ffmpeg,
 )
-from social_downloader.infra.ffmpeg_args import remux_args
+from social_downloader.infra.ffmpeg_args import audio_args, remux_args
 from social_downloader.infra.http import upstream_headers
 
 _COPIED_HEADERS: Final = ("accept-ranges", "content-type", "content-length")
@@ -120,7 +120,7 @@ async def proxy(
 
 
 async def remux(record: TunnelRecord, *, binary: str = FFMPEG_BINARY) -> Response:
-    expected = {"merge": 2, "remux": 1}.get(record.plan.processing)
+    expected = {"merge": 2, "remux": 1, "mute": 1}.get(record.plan.processing)
     if expected is None or len(record.plan.urls) != expected:
         return Response(status_code=500)
 
@@ -131,7 +131,31 @@ async def remux(record: TunnelRecord, *, binary: str = FFMPEG_BINARY) -> Respons
         container=container,
         headers=headers,
         subtitles_url=record.plan.subtitles_url,
+        mute=record.plan.processing == "mute",
     )
     if args is None:
         return Response(status_code=500)
+    return await render(args, record.plan.filename, binary=binary)
+
+
+async def convert_audio(
+    record: TunnelRecord, *, binary: str = FFMPEG_BINARY
+) -> Response:
+    audio = record.plan.audio
+
+    if record.plan.processing != "audio" or len(record.plan.urls) != 1 or audio is None:
+        return Response(status_code=500)
+
+    headers = upstream_headers(record.headers, record.service, None)
+
+    args = audio_args(
+        record.plan.urls[0],
+        fmt=audio.format,
+        bitrate=audio.bitrate,
+        copy=audio.copy,
+        headers=headers,
+    )
+    if args is None:
+        return Response(status_code=500)
+
     return await render(args, record.plan.filename, binary=binary)

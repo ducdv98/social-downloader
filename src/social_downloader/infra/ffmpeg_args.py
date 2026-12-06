@@ -1,9 +1,26 @@
 from collections.abc import Mapping, Sequence
 from typing import Final
 
+from social_downloader.domain.options import AudioBitrate, OutputAudioFormat
+
 PROTOCOL_WHITELIST: Final = "http,https,tcp,tls"
 MOVFLAGS: Final = "frag_keyframe+empty_moov"
 MUXERS: Final[Mapping[str, str]] = {"mp4": "mp4", "webm": "webm", "mkv": "matroska"}
+
+AUDIO_MUXERS: Final[Mapping[OutputAudioFormat, str]] = {
+    "mp3": "mp3",
+    "ogg": "ogg",
+    "wav": "wav",
+    "opus": "opus",
+    "m4a": "ipod",
+}
+AUDIO_ENCODERS: Final[Mapping[OutputAudioFormat, str]] = {
+    "mp3": "libmp3lame",
+    "ogg": "libvorbis",
+    "wav": "pcm_s16le",
+    "opus": "libopus",
+    "m4a": "aac",
+}
 
 
 def header_block(headers: Mapping[str, str]) -> str | None:
@@ -30,8 +47,12 @@ def remux_args(
     container: str,
     headers: Mapping[str, str],
     subtitles_url: str | None,
+    mute: bool = False,
 ) -> list[str] | None:
     if len(urls) > 2 or len(urls) < 1:
+        return None
+
+    if mute and len(urls) > 1:
         return None
 
     muxer = MUXERS.get(container)
@@ -61,11 +82,43 @@ def remux_args(
         # `?`: a video with no audio track is remuxed instead of failing.
         args += ["-map", "0:v:0", "-map", "0:a:0?"]
 
-    args += ["-c:v", "copy", "-c:a", "copy"]
+    args += ["-c:v", "copy"]
+    if mute:
+        args += ["-an"]
+    else:
+        args += ["-c:a", "copy"]
 
     if container == "mp4":
         args += ["-movflags", MOVFLAGS]
 
     # Output: the muxer name (matroska for mkv), written to stdout.
     args += ["-f", muxer, "pipe:1"]
+    return args
+
+
+def audio_args(
+    url: str,
+    *,
+    fmt: OutputAudioFormat,
+    bitrate: AudioBitrate,
+    copy: bool,
+    headers: Mapping[str, str],
+) -> list[str] | None:
+    block = header_block(headers)
+    if block is None:
+        return None
+
+    args = _input(url, block) + ["-vn"]
+    if copy:
+        args += ["-c:a", "copy"]
+    else:
+        args += ["-c:a", AUDIO_ENCODERS[fmt], "-b:a", f"{bitrate}k"]
+        if fmt == "mp3" and bitrate == "8":
+            args += ["-ar", "12000"]
+        if fmt == "opus":
+            args += ["-vbr", "off"]
+
+    if fmt == "m4a":
+        args += ["-movflags", MOVFLAGS]
+    args += ["-f", AUDIO_MUXERS[fmt], "pipe:1"]
     return args

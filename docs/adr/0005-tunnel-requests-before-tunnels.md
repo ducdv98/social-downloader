@@ -92,3 +92,38 @@ Consequences:
   check waits for TikTok's WAF (open question 35).
 - Items 3 and 4 add their processing types to `_TUNNELED`. When all six are in,
   the check and `TUNNEL_UNSUPPORTED` go away.
+
+## Amendment (2026-12-06): mute plans tunnel
+Phase 6, item 3a sends `mute` plans through the same `remux()` as merge and remux,
+as cobalt's `stream/stream.js` (lines 16-19) does:
+
+- `_TUNNELED` is now `proxy`, `merge`, `remux`, `mute`. `GET /tunnel` sends `mute`
+  to `remux()`, which expects exactly one URL and passes `mute=True` to
+  `remux_args`. That replaces `-c:a copy` with `-an` (cobalt's `ffmpeg.js` lines
+  129-132). The maps stay as they are, because `-an` wins over `-map 0:a:0?`.
+- A mute plan now carries `subtitles_url`, as cobalt gives `subtitles` to every
+  tunnel (`match-action.js` line 36). A mute that is a plain `proxy` (separate
+  audio, no HLS) still has no subtitles, because no ffmpeg runs.
+- `audio` and `gif` plans, every `LocalPlan`, and pickers with `proxy` entries
+  still give `error.api.service.tunnel_unsupported`.
+
+Consequences:
+- `downloadMode: "mute"` on a single-file video (Streamable, TikTok) now gives a
+  tunnel that streams the video without its audio track. This is proven with
+  ffprobe against a local server.
+- Items 3b (`audio`) and 4 (`gif`) are the last two types to add to `_TUNNELED`.
+
+## Amendment (2026-12-06): audio plans tunnel
+Phase 6, item 3b serves `audio` plans with `convert_audio()` (cobalt's
+`convertAudio`; the deviations are in ADR 0016):
+
+- `_TUNNELED` is now `proxy`, `merge`, `remux`, `mute`, `audio`. `GET /tunnel`
+  sends `audio` to `convert_audio()`, which expects one URL and `plan.audio`, and
+  answers 500 otherwise.
+- `gif` plans, every `LocalPlan`, and pickers with `proxy` entries still give
+  `error.api.service.tunnel_unsupported`.
+
+Consequences:
+- `downloadMode: "audio"` now gives a tunnel for Streamable and TikTok in every
+  format (`mp3`, `ogg`, `wav`, `opus`, and `m4a` for `best` without a hint).
+- Item 4 (`gif`) is the last processing type to add to `_TUNNELED`.

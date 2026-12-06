@@ -90,7 +90,7 @@ Take one step per session. Tick boxes as you go.
 
 - [x] ffmpeg runner (stdout pipe → response, kill on disconnect) (ADR 0013)
 - [x] Merge (video + audio, `-c copy`) and remux (ADR 0014)
-- [ ] Mute and audio extraction (copy or re-encode, bitrate)
+- [x] Mute and audio extraction (copy or re-encode, bitrate) (ADR 0016)
 - [ ] GIF conversion
 - [ ] Concurrency cap (`asyncio.Semaphore`) and an estimated content length
 - [ ] Tests with real ffmpeg on tiny sample files

@@ -435,6 +435,35 @@ PLAN_CASES = [
         TunnelPlan(processing="mute", urls=(VIDEO,), filename=MUTE_NAME, is_hls=True),
         id="mute hls single file -> mute, keeps is_hls",
     ),
+    # cobalt: match-action.js line 36 gives `subtitles` to every tunnel, and
+    # ffmpeg.js `remux` adds them for mute too (Phase 6, item 3a).
+    pytest.param(
+        {"subtitles_url": SUBS},
+        "mute",
+        TunnelPlan(
+            processing="mute", urls=(VIDEO,), filename=MUTE_NAME, subtitles_url=SUBS
+        ),
+        id="mute keeps the subtitles",
+    ),
+    pytest.param(
+        {"is_hls": True, "subtitles_url": SUBS},
+        "mute",
+        TunnelPlan(
+            processing="mute",
+            urls=(VIDEO,),
+            filename=MUTE_NAME,
+            is_hls=True,
+            subtitles_url=SUBS,
+        ),
+        id="mute hls keeps the subtitles",
+    ),
+    pytest.param(
+        {"audio_url": AUDIO, "subtitles_url": SUBS},
+        "mute",
+        # A proxy never runs ffmpeg, so it can't add subtitles.
+        TunnelPlan(processing="proxy", urls=(VIDEO,), filename=MUTE_NAME),
+        id="mute proxy has no subtitles",
+    ),
     # --- video: merge > remux > proxy > redirect
     pytest.param(
         {},

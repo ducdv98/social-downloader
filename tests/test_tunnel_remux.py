@@ -1,4 +1,4 @@
-"""remux(): merge and remux plans through the real ffmpeg (ADR 0014).
+"""remux(): merge, remux and mute plans through the real ffmpeg (ADR 0014).
 
 The guard tests replace render with a spy, so they need no ffmpeg. The others run
 the real ffmpeg against a local HTTP server that plays the CDN: it serves tiny
@@ -124,7 +124,10 @@ REFUSED_CASES = [
     ),
     pytest.param(_record("remux", []), id="remux with no url"),
     pytest.param(_record("proxy"), id="proxy is not remux's job"),
-    pytest.param(_record("mute"), id="mute waits for item 3"),
+    pytest.param(
+        _record("mute", [f"{CDN}/v.mp4", f"{CDN}/a.m4a"]), id="mute with two urls"
+    ),
+    pytest.param(_record("mute", []), id="mute with no url"),
     pytest.param(_record("gif", filename="x.gif"), id="gif waits for item 4"),
     pytest.param(_record("audio", filename="x.mp3"), id="audio waits for item 3"),
     pytest.param(_record(filename="tiktok_1.mov"), id="unknown container"),
@@ -181,6 +184,44 @@ def test_subtitles_url_reaches_the_arguments(render_spy: _RenderSpy) -> None:
     args, _, _ = render_spy.calls[0]
     assert f"{CDN}/s.vtt" in args
     assert "mov_text" in args
+
+
+# --- mute goes through the same function (Phase 6, item 3a) --------------------------
+#
+# cobalt: stream/stream.js lines 16-19 send merge, remux and mute to ffmpeg's remux.
+
+
+def test_mute_plan_drops_the_audio(render_spy: _RenderSpy) -> None:
+    response, body = _remux_and_read(_record("mute", filename="tiktok_1_mute.mp4"))
+    assert body == b"rendered"
+    assert len(render_spy.calls) == 1
+    args, filename, _ = render_spy.calls[0]
+    assert filename == "tiktok_1_mute.mp4"
+    assert "-an" in args
+    assert "-c:a" not in args
+    assert args[-3:] == ["-f", "mp4", "pipe:1"]
+
+
+@pytest.mark.parametrize("processing", ["merge", "remux"])
+def test_merge_and_remux_keep_the_audio(
+    render_spy: _RenderSpy, processing: ProcessingType
+) -> None:
+    urls = (
+        [f"{CDN}/v.mp4", f"{CDN}/a.m4a"] if processing == "merge" else [f"{CDN}/v.mp4"]
+    )
+    _remux_and_read(_record(processing, urls))
+    args, _, _ = render_spy.calls[0]
+    assert "-an" not in args
+    assert args[args.index("-c:a") + 1] == "copy"
+
+
+def test_mute_plan_keeps_its_subtitles(render_spy: _RenderSpy) -> None:
+    # cobalt: match-action.js line 36 gives `subtitles` to every tunnel.
+    _remux_and_read(_record("mute", subtitles_url=f"{CDN}/s.vtt"))
+    args, _, _ = render_spy.calls[0]
+    assert f"{CDN}/s.vtt" in args
+    assert "mov_text" in args
+    assert "-an" in args
 
 
 # --- real ffmpeg against a local "CDN" ------------------------------------------------
@@ -319,6 +360,39 @@ def test_merge_into_mkv(fresh_cdn: _Cdn, tmp_path: Path) -> None:
 def test_remux_of_a_silent_video_works(fresh_cdn: _Cdn, tmp_path: Path) -> None:
     # cobalt's `-map 0:a:0` fails here ("matches no streams"); `0:a:0?` doesn't.
     response, body = _remux_and_read(_record(urls=[f"{fresh_cdn.base}/v.mp4"]))
+    assert response.status_code == 200
+    assert _stream_types(_probe(body, tmp_path)) == ["video"]
+
+
+@needs_ffmpeg
+def test_mute_drops_the_audio_track(fresh_cdn: _Cdn, tmp_path: Path) -> None:
+    record = _record("mute", [f"{fresh_cdn.base}/av.mp4"], filename="tiktok_1_mute.mp4")
+    response, body = _remux_and_read(record)
+    assert response.status_code == 200
+    assert response.headers["content-disposition"] == (
+        'attachment; filename="tiktok_1_mute.mp4"'
+    )
+    probe = _probe(body, tmp_path)
+    assert "mp4" in probe["format"]["format_name"]
+    assert _stream_types(probe) == ["video"]
+
+
+@needs_ffmpeg
+def test_mute_keeps_the_subtitles(fresh_cdn: _Cdn, tmp_path: Path) -> None:
+    record = _record(
+        "mute",
+        [f"{fresh_cdn.base}/av.mp4"],
+        subtitles_url=f"{fresh_cdn.base}/s.vtt",
+    )
+    response, body = _remux_and_read(record)
+    assert response.status_code == 200
+    assert _stream_types(_probe(body, tmp_path)) == ["subtitle", "video"]
+
+
+@needs_ffmpeg
+def test_mute_of_a_silent_video_works(fresh_cdn: _Cdn, tmp_path: Path) -> None:
+    # Nothing to drop: the optional map matches nothing and `-an` changes nothing.
+    response, body = _remux_and_read(_record("mute", [f"{fresh_cdn.base}/v.mp4"]))
     assert response.status_code == 200
     assert _stream_types(_probe(body, tmp_path)) == ["video"]
 

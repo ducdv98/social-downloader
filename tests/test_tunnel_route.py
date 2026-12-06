@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from social_downloader.api import app as app_module
 from social_downloader.api.app import app, get_hmac_key, get_tunnel_store, lifespan
-from social_downloader.domain.action import ProcessingType, TunnelPlan
+from social_downloader.domain.action import AudioSettings, ProcessingType, TunnelPlan
 from social_downloader.domain.store import Store
 from social_downloader.domain.tunnel import TunnelRecord
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
@@ -273,8 +273,8 @@ def test_cdn_down_gives_500(client: TestClient) -> None:
 
 # --- dispatch on plan.processing (Phase 6) --------------------------------------------
 #
-# cobalt: stream/stream.js lines 9-26. merge and remux go to ffmpeg's remux (mute
-# joins them in item 3); audio and gif wait for items 3 and 4.
+# cobalt: stream/stream.js lines 9-26. merge, remux and mute go to ffmpeg's remux
+# (mute since item 3a), audio goes to convertAudio (item 3b); gif waits for item 4.
 
 
 def _ffmpeg_record(processing: ProcessingType, urls: tuple[str, ...]) -> TunnelRecord:
@@ -310,9 +310,10 @@ def remux_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
             _ffmpeg_record("merge", (CDN, "https://cdn.example/a.m4a")), id="merge"
         ),
         pytest.param(_ffmpeg_record("remux", (CDN,)), id="remux"),
+        pytest.param(_ffmpeg_record("mute", (CDN,)), id="mute"),
     ],
 )
-def test_merge_and_remux_go_to_remux(
+def test_merge_remux_and_mute_go_to_remux(
     client: TestClient, remux_calls: list[TunnelRecord], record: TunnelRecord
 ) -> None:
     response = client.get(_tunnel(record=record))
@@ -321,9 +322,68 @@ def test_merge_and_remux_go_to_remux(
     assert remux_calls == [record]  # the whole record survived the store
 
 
-@pytest.mark.parametrize("processing", ["mute", "gif", "audio"])
+@pytest.fixture
+def audio_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
+    """Replace the convert_audio that api/app.py imported, and record each call."""
+    calls: list[TunnelRecord] = []
+
+    async def fake_convert_audio(record: TunnelRecord) -> Response:
+        calls.append(record)
+        return Response(status_code=200, content=b"converted")
+
+    monkeypatch.setattr(app_module, "convert_audio", fake_convert_audio)
+    return calls
+
+
+def test_audio_goes_to_convert_audio(
+    client: TestClient,
+    remux_calls: list[TunnelRecord],
+    audio_calls: list[TunnelRecord],
+) -> None:
+    record = TunnelRecord(
+        plan=TunnelPlan(
+            processing="audio",
+            urls=(CDN,),
+            filename="tiktok_123_audio.mp3",
+            audio=AudioSettings(format="mp3", bitrate="128", copy=False),
+        ),
+        service="tiktok",
+        headers={"cookie": "tt_chain_token=abc"},
+    )
+    response = client.get(_tunnel(record=record))
+    assert response.status_code == 200
+    assert response.content == b"converted"
+    assert audio_calls == [record]  # the settings survived the store
+    assert remux_calls == []
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param(
+            _ffmpeg_record("merge", (CDN, "https://cdn.example/a.m4a")), id="merge"
+        ),
+        pytest.param(_ffmpeg_record("remux", (CDN,)), id="remux"),
+        pytest.param(_ffmpeg_record("mute", (CDN,)), id="mute"),
+    ],
+)
+def test_remux_plans_do_not_go_to_convert_audio(
+    client: TestClient,
+    remux_calls: list[TunnelRecord],
+    audio_calls: list[TunnelRecord],
+    record: TunnelRecord,
+) -> None:
+    client.get(_tunnel(record=record))
+    assert audio_calls == []
+    assert remux_calls == [record]
+
+
+@pytest.mark.parametrize("processing", ["gif"])
 def test_processing_without_a_handler_gives_500(
-    client: TestClient, remux_calls: list[TunnelRecord], processing: ProcessingType
+    client: TestClient,
+    remux_calls: list[TunnelRecord],
+    audio_calls: list[TunnelRecord],
+    processing: ProcessingType,
 ) -> None:
     with respx.mock(assert_all_called=False) as router:
         cdn_route = router.get(CDN).mock(return_value=httpx.Response(200, content=BODY))
@@ -331,6 +391,7 @@ def test_processing_without_a_handler_gives_500(
     assert response.status_code == 500
     assert response.content == b""
     assert remux_calls == []
+    assert audio_calls == []
     assert not cdn_route.called  # not proxied either
 
 

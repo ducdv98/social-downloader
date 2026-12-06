@@ -128,8 +128,6 @@ def test_service_without_extractor(client: TestClient) -> None:
 # Plans that need ffmpeg (Phase 6) or local processing. alwaysProxy left this
 # list in Phase 5 item 4: a proxy plan is now a real tunnel (see below).
 TUNNEL_CASES = [
-    pytest.param({"downloadMode": "audio"}, id="audio"),
-    pytest.param({"downloadMode": "mute"}, id="mute"),
     pytest.param({"localProcessing": "forced"}, id="localProcessing forced"),
 ]
 
@@ -183,6 +181,37 @@ def test_always_proxy_gives_a_tunnel_that_streams_the_file(client: TestClient) -
     assert "cookie" not in sent
 
 
+def test_audio_gives_a_tunnel(client: TestClient) -> None:
+    # Phase 6, item 3b: the default request is mp3 at 128 kbps.
+    with respx.mock(assert_all_called=True) as router:
+        router.get(API).mock(return_value=httpx.Response(200, json=RECORDED))
+        response = _post(client, downloadMode="audio")
+    assert response.status_code == 200
+    body = response.json()
+    assert body == {
+        "status": "tunnel",
+        "url": body["url"],
+        "filename": "streamable_p9cln4_audio.mp3",
+    }
+    assert body["url"].startswith(TUNNEL_PREFIX)
+
+
+def test_mute_gives_a_tunnel(client: TestClient) -> None:
+    # Phase 6, item 3a. Following the link would run the real ffmpeg, which
+    # respx can't mock; test_tunnel_remux.py covers that part.
+    with respx.mock(assert_all_called=True) as router:
+        router.get(API).mock(return_value=httpx.Response(200, json=RECORDED))
+        response = _post(client, downloadMode="mute")
+    assert response.status_code == 200
+    body = response.json()
+    assert body == {
+        "status": "tunnel",
+        "url": body["url"],
+        "filename": "streamable_p9cln4_1157x720_mute.mp4",
+    }
+    assert body["url"].startswith(TUNNEL_PREFIX)
+
+
 def test_extractor_error_wins_over_tunnel_plan(client: TestClient) -> None:
     # cobalt's order: match.js returns r.error before it calls matchAction.
     api = "https://api.streamable.com/videos/XXXXXX"
@@ -215,30 +244,32 @@ TIKTOK_HTML = (Path(__file__).parent / "fixtures" / "tiktok" / "video.html").rea
     encoding="utf-8"
 )
 
-# (request options, expected error code)
-FULL_AUDIO_CASES = [
-    pytest.param(
-        {"downloadMode": "audio"},
-        "service.tunnel_unsupported",
-        id="playAddr audio needs a tunnel",
-    ),
-    pytest.param(
-        {"downloadMode": "audio", "tiktokFullAudio": True},
-        "fetch.empty",
-        id="tiktokFullAudio picks the empty music url",
-    ),
-]
 
-
-@pytest.mark.parametrize(("options", "code"), FULL_AUDIO_CASES)
-def test_tiktok_full_audio_reaches_the_extractor(
-    client: TestClient, options: dict[str, object], code: str
-) -> None:
+def test_tiktok_audio_from_play_addr_gives_a_tunnel(client: TestClient) -> None:
+    # Phase 6, item 3b. Following the link would run the real ffmpeg, which
+    # respx can't mock; test_tunnel_audio.py covers that part.
     with respx.mock(assert_all_called=True) as router:
         router.get(TIKTOK_PAGE).mock(return_value=httpx.Response(200, text=TIKTOK_HTML))
-        response = _post(client, url=TIKTOK_LINK, **options)
+        response = _post(client, url=TIKTOK_LINK, downloadMode="audio")
+    assert response.status_code == 200
+    body = response.json()
+    assert body == {
+        "status": "tunnel",
+        "url": body["url"],
+        "filename": f"tiktok_fatfatmillycat_{TIKTOK_ID}_audio.mp3",
+    }
+    assert body["url"].startswith(TUNNEL_PREFIX)
+
+
+def test_tiktok_full_audio_reaches_the_extractor(client: TestClient) -> None:
+    # tiktokFullAudio picks the empty music url (3e-1).
+    with respx.mock(assert_all_called=True) as router:
+        router.get(TIKTOK_PAGE).mock(return_value=httpx.Response(200, text=TIKTOK_HTML))
+        response = _post(
+            client, url=TIKTOK_LINK, downloadMode="audio", tiktokFullAudio=True
+        )
     assert response.status_code == 400
-    assert response.json() == _error(code)
+    assert response.json() == _error("fetch.empty")
 
 
 def _tiktok_play_addr() -> str:

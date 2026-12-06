@@ -186,6 +186,7 @@ def plan_action(
                 urls=(result.url,),
                 is_hls=result.is_hls,
                 filename=mute_filename(result.filename),
+                subtitles_url=result.subtitles_url,
             )
         case "video":
             if result.audio_url is not None:

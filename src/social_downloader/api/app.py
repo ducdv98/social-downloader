@@ -27,7 +27,7 @@ from social_downloader.api.schemas import (
     ResponseModel,
     TunnelResponse,
 )
-from social_downloader.api.tunnel import proxy, remux
+from social_downloader.api.tunnel import convert_audio, proxy, remux
 from social_downloader.domain.action import (
     DecideOptions,
     PickerPlan,
@@ -54,7 +54,9 @@ from social_downloader.services.tunnel import (
 
 _JSON_MEDIA_TYPE = re.compile(r"application/json(; charset=utf-8)?")
 _MAX_BODY_BYTES = 1024
-_TUNNELED: Final[frozenset[ProcessingType]] = frozenset({"proxy", "merge", "remux"})
+_TUNNELED: Final[frozenset[ProcessingType]] = frozenset(
+    {"proxy", "merge", "remux", "mute", "audio"}
+)
 
 type Resolver = Callable[[ApiRequest, Extracted], Awaitable[tuple[int, ResponseModel]]]
 
@@ -268,8 +270,10 @@ async def tunnel(
     match result.plan.processing:
         case "proxy":
             return await proxy(client, result, request.headers.get("range"))
-        case "merge" | "remux":
+        case "merge" | "remux" | "mute":
             return await remux(result)
+        case "audio":
+            return await convert_audio(result)
         case _:
             return Response(status_code=500)
 

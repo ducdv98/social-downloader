@@ -28,7 +28,7 @@ from social_downloader.api.schemas import (
     ResponseModel,
     TunnelResponse,
 )
-from social_downloader.domain.action import TunnelPlan
+from social_downloader.domain.action import AudioSettings, TunnelPlan
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import (
     ExtractOptions,
@@ -1210,8 +1210,86 @@ def test_merge_and_remux_plans_give_a_tunnel(
     )
 
 
-# Plans that still need ffmpeg work from items 3 and 4 (or local processing)
-# answer tunnel_unsupported (ADR 0005).
+# Phase 6, item 3a: a mute plan gets a tunnel too, with "_mute" in its name.
+def test_mute_plan_gives_a_tunnel() -> None:
+    result = ExtractResult(
+        url=PROXY_CDN,
+        filename="f.mp4",
+        audio_filename="f_audio",
+        subtitles_url=FFMPEG_SUBS,
+    )
+    store = MemoryStore()
+    resolver = _real_resolver({"twitter": FixedExtractor(result)}, store)
+    status, body = _resolve(resolver, {"downloadMode": "mute"})
+    assert status == 200
+    assert isinstance(body, TunnelResponse)
+    assert body.filename == "f_mute.mp4"
+    assert _stored_record(store, body) == TunnelRecord(
+        plan=TunnelPlan(
+            processing="mute",
+            urls=(PROXY_CDN,),
+            filename="f_mute.mp4",
+            subtitles_url=FFMPEG_SUBS,
+        ),
+        service="twitter",
+        headers=result.headers,
+    )
+
+
+# Phase 6, item 3b: an audio plan gets a tunnel, with its settings in the record.
+# (request fields, expected plan in the stored record)
+AUDIO_TUNNEL_CASES = [
+    pytest.param(
+        {"downloadMode": "audio"},
+        TunnelPlan(
+            processing="audio",
+            urls=(PROXY_CDN,),
+            filename="f_audio.mp3",
+            audio=AudioSettings(format="mp3", bitrate="128", copy=False),
+        ),
+        id="defaults: mp3 at 128",
+    ),
+    pytest.param(
+        {"downloadMode": "audio", "audioFormat": "opus", "audioBitrate": "64"},
+        TunnelPlan(
+            processing="audio",
+            urls=(PROXY_CDN,),
+            filename="f_audio.opus",
+            audio=AudioSettings(format="opus", bitrate="64", copy=False),
+        ),
+        id="opus at 64",
+    ),
+    pytest.param(
+        {"downloadMode": "audio", "audioFormat": "best"},
+        TunnelPlan(
+            processing="audio",
+            urls=(PROXY_CDN,),
+            filename="f_audio.m4a",
+            audio=AudioSettings(format="m4a", bitrate="128", copy=True),
+        ),
+        id="best without a hint: m4a copy",
+    ),
+]
+
+
+@pytest.mark.parametrize(("fields", "expected_plan"), AUDIO_TUNNEL_CASES)
+def test_audio_plan_gives_a_tunnel(
+    fields: dict[str, object], expected_plan: TunnelPlan
+) -> None:
+    result = ExtractResult(url=PROXY_CDN, filename="f.mp4", audio_filename="f_audio")
+    store = MemoryStore()
+    resolver = _real_resolver({"twitter": FixedExtractor(result)}, store)
+    status, body = _resolve(resolver, fields)
+    assert status == 200
+    assert isinstance(body, TunnelResponse)
+    assert body.filename == expected_plan.filename
+    assert _stored_record(store, body) == TunnelRecord(
+        plan=expected_plan, service="twitter", headers=result.headers
+    )
+
+
+# Plans that still need ffmpeg work from item 4 (or local processing) answer
+# tunnel_unsupported (ADR 0005).
 # (extract result, request fields)
 STILL_UNSUPPORTED_CASES = [
     pytest.param(
@@ -1220,16 +1298,6 @@ STILL_UNSUPPORTED_CASES = [
         ),
         {},
         id="gif",
-    ),
-    pytest.param(
-        ExtractResult(url=PROXY_CDN, filename="f.mp4", audio_filename="f_audio"),
-        {"downloadMode": "audio"},
-        id="audio",
-    ),
-    pytest.param(
-        ExtractResult(url=PROXY_CDN, filename="f.mp4", audio_filename="f_audio"),
-        {"downloadMode": "mute"},
-        id="mute",
     ),
     pytest.param(
         PROXY_RESULT,
