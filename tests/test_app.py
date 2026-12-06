@@ -1140,19 +1140,80 @@ def test_always_proxy_turns_a_redirect_into_a_tunnel() -> None:
     assert isinstance(proxied, TunnelResponse)
 
 
-# Plans that need ffmpeg (Phase 6) still answer tunnel_unsupported (ADR 0005).
-# (extract result, request fields)
-STILL_UNSUPPORTED_CASES = [
+def _stored_record(store: Store, body: ResponseModel) -> TunnelRecord | None:
+    """The record behind a tunnel response, read back the way GET /tunnel does."""
+    assert isinstance(body, TunnelResponse)
+    query = dict(pair.split("=", 1) for pair in body.url.split("?", 1)[1].split("&"))
+    record = asyncio.run(
+        verify_tunnel(
+            query, store=store, hmac_key=HMAC_KEY, now_ms=time.time_ns() // 1_000_000
+        )
+    )
+    return record if isinstance(record, TunnelRecord) else None
+
+
+# Phase 6, item 2: merge and remux plans now get a tunnel (ADR 0014).
+FFMPEG_AUDIO = "https://cdn.example/a.m4a"
+FFMPEG_SUBS = "https://cdn.example/s.vtt"
+
+# (extract result, expected plan in the stored record)
+FFMPEG_TUNNEL_CASES = [
     pytest.param(
         ExtractResult(
             url=PROXY_CDN,
             filename="f.mp4",
             audio_filename="f_audio",
-            audio_url="https://cdn.example/a.m4a",
+            audio_url=FFMPEG_AUDIO,
         ),
-        {},
+        TunnelPlan(
+            processing="merge", urls=(PROXY_CDN, FFMPEG_AUDIO), filename="f.mp4"
+        ),
         id="merge",
     ),
+    pytest.param(
+        ExtractResult(
+            url=PROXY_CDN,
+            filename="f.mp4",
+            audio_filename="f_audio",
+            subtitles_url=FFMPEG_SUBS,
+        ),
+        TunnelPlan(
+            processing="remux",
+            urls=(PROXY_CDN,),
+            filename="f.mp4",
+            subtitles_url=FFMPEG_SUBS,
+        ),
+        id="remux for subtitles keeps the subtitles url",
+    ),
+    pytest.param(
+        ExtractResult(
+            url=PROXY_CDN, filename="f.mp4", audio_filename="f_audio", needs_remux=True
+        ),
+        TunnelPlan(processing="remux", urls=(PROXY_CDN,), filename="f.mp4"),
+        id="remux for needs_remux",
+    ),
+]
+
+
+@pytest.mark.parametrize(("result", "expected_plan"), FFMPEG_TUNNEL_CASES)
+def test_merge_and_remux_plans_give_a_tunnel(
+    result: ExtractResult, expected_plan: TunnelPlan
+) -> None:
+    store = MemoryStore()
+    resolver = _real_resolver({"twitter": FixedExtractor(result)}, store)
+    status, body = _resolve(resolver)
+    assert status == 200
+    assert isinstance(body, TunnelResponse)
+    assert body.filename == "f.mp4"
+    assert _stored_record(store, body) == TunnelRecord(
+        plan=expected_plan, service="twitter", headers=result.headers
+    )
+
+
+# Plans that still need ffmpeg work from items 3 and 4 (or local processing)
+# answer tunnel_unsupported (ADR 0005).
+# (extract result, request fields)
+STILL_UNSUPPORTED_CASES = [
     pytest.param(
         ExtractResult(
             url=PROXY_CDN, filename="f.mp4", audio_filename="f_audio", is_gif=True

@@ -75,3 +75,20 @@ Consequences:
 - TikTok videos, single Twitter photos and any `alwaysProxy` request now work.
 - `TUNNEL_UNSUPPORTED` and its tests stay until Phase 6 (and the picker step) cover
   the remaining plans. Delete them then.
+
+## Amendment (2026-12-06): merge and remux plans tunnel
+Phase 6, item 2 (ADR 0014) streams `merge` and `remux` plans through ffmpeg:
+
+- The resolver now gives the `tunnel` response for every `TunnelPlan` whose
+  `processing` is in `_TUNNELED` (`proxy`, `merge`, `remux`). `GET /tunnel` sends
+  `proxy` to `proxy()` and `merge` / `remux` to `remux()`, and answers 500 for any
+  other processing.
+- `mute`, `audio` and `gif` plans, every `LocalPlan`, and pickers with `proxy`
+  entries still give `error.api.service.tunnel_unsupported`.
+
+Consequences:
+- A TikTok video with subtitles (`subtitleLang`) now gives a tunnel that streams
+  one MP4 with a `mov_text` track. This is proven against a local server; a live
+  check waits for TikTok's WAF (open question 35).
+- Items 3 and 4 add their processing types to `_TUNNELED`. When all six are in,
+  the check and `TUNNEL_UNSUPPORTED` go away.

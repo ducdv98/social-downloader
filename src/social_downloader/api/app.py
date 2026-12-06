@@ -4,7 +4,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from importlib import metadata
-from typing import Annotated
+from typing import Annotated, Final
 
 import httpx
 from fastapi import Depends, FastAPI, Request, Response
@@ -27,10 +27,11 @@ from social_downloader.api.schemas import (
     ResponseModel,
     TunnelResponse,
 )
-from social_downloader.api.tunnel import proxy
+from social_downloader.api.tunnel import proxy, remux
 from social_downloader.domain.action import (
     DecideOptions,
     PickerPlan,
+    ProcessingType,
     RedirectPlan,
     TunnelPlan,
     decide,
@@ -53,6 +54,7 @@ from social_downloader.services.tunnel import (
 
 _JSON_MEDIA_TYPE = re.compile(r"application/json(; charset=utf-8)?")
 _MAX_BODY_BYTES = 1024
+_TUNNELED: Final[frozenset[ProcessingType]] = frozenset({"proxy", "merge", "remux"})
 
 type Resolver = Callable[[ApiRequest, Extracted], Awaitable[tuple[int, ResponseModel]]]
 
@@ -148,7 +150,7 @@ def get_resolver(
         if isinstance(plan, PickerPlan):
             return _picker_response(plan)
 
-        if isinstance(plan, TunnelPlan) and plan.processing == "proxy":
+        if isinstance(plan, TunnelPlan) and plan.processing in _TUNNELED:
             record = TunnelRecord(
                 service=extracted.service,
                 plan=plan,
@@ -263,7 +265,13 @@ async def tunnel(
     )
     if isinstance(result, TunnelRejected):
         return Response(status_code=result.status)
-    return await proxy(client, result, request.headers.get("range"))
+    match result.plan.processing:
+        case "proxy":
+            return await proxy(client, result, request.headers.get("range"))
+        case "merge" | "remux":
+            return await remux(result)
+        case _:
+            return Response(status_code=500)
 
 
 @app.get("/")

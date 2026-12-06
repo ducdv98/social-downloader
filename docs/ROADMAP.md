@@ -89,7 +89,7 @@ Take one step per session. Tick boxes as you go.
 **Reference:** `api/src/stream/ffmpeg.js`, `stream/internal.js`, `core/itunnel.js`, `stream/shared.js`.
 
 - [x] ffmpeg runner (stdout pipe → response, kill on disconnect) (ADR 0013)
-- [ ] Merge (video + audio, `-c copy`) and remux
+- [x] Merge (video + audio, `-c copy`) and remux (ADR 0014)
 - [ ] Mute and audio extraction (copy or re-encode, bitrate)
 - [ ] GIF conversion
 - [ ] Concurrency cap (`asyncio.Semaphore`) and an estimated content length
@@ -128,4 +128,5 @@ Take one step per session. Tick boxes as you go.
 - [ ] YouTube (via a library such as `yt-dlp` internals or `pytubefix`; research first)
 - [ ] Filename styles (`filenameStyle`, `filenameAttributes`, cobalt `create-filename.js`) with the first service that sets attributes (ADR 0009)
 - [ ] HLS support
+- [ ] Internal tunnel for ffmpeg inputs (cobalt `core/itunnel.js`, `stream/internal.js`): headers and 8 MB `Range` chunks in Python, retry after 403, no cookies in ffmpeg's arguments; replaces `-headers` (ADR 0014)
 - [ ] Live test suite run on a schedule

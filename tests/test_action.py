@@ -257,6 +257,11 @@ def test_tunnel_plan_has_no_audio_settings_by_default() -> None:
     assert TunnelPlan(processing="proxy", urls=(VIDEO,), filename=NAME).audio is None
 
 
+def test_tunnel_plan_has_no_subtitles_by_default() -> None:
+    plan = TunnelPlan(processing="proxy", urls=(VIDEO,), filename=NAME)
+    assert plan.subtitles_url is None
+
+
 def test_local_plan_has_no_audio_settings_by_default() -> None:
     assert LocalPlan(processing="proxy", urls=(VIDEO,), filename=NAME).audio is None
 
@@ -380,6 +385,30 @@ PLAN_CASES = [
         TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME, is_hls=True),
         id="hls ignores needs_proxy",
     ),
+    pytest.param(
+        {"is_hls": True, "audio_url": AUDIO, "subtitles_url": SUBS},
+        "hls",
+        TunnelPlan(
+            processing="merge",
+            urls=(VIDEO, AUDIO),
+            filename=NAME,
+            is_hls=True,
+            subtitles_url=SUBS,
+        ),
+        id="hls merge keeps the subtitles",
+    ),
+    pytest.param(
+        {"is_hls": True, "subtitles_url": SUBS},
+        "hls",
+        TunnelPlan(
+            processing="remux",
+            urls=(VIDEO,),
+            filename=NAME,
+            is_hls=True,
+            subtitles_url=SUBS,
+        ),
+        id="hls remux keeps the subtitles",
+    ),
     # --- mute: a video-only track needs no stripping, so it is just proxied
     pytest.param(
         {"audio_url": AUDIO},
@@ -422,8 +451,10 @@ PLAN_CASES = [
     pytest.param(
         {"audio_url": AUDIO, "subtitles_url": SUBS},
         "video",
-        TunnelPlan(processing="merge", urls=(VIDEO, AUDIO), filename=NAME),
-        id="merge beats remux (subtitles)",
+        TunnelPlan(
+            processing="merge", urls=(VIDEO, AUDIO), filename=NAME, subtitles_url=SUBS
+        ),
+        id="merge beats remux (subtitles), keeps the subtitles",
     ),
     pytest.param(
         {"audio_url": AUDIO, "needs_remux": True},
@@ -440,8 +471,10 @@ PLAN_CASES = [
     pytest.param(
         {"subtitles_url": SUBS},
         "video",
-        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME),
-        id="video with subtitles -> remux",
+        TunnelPlan(
+            processing="remux", urls=(VIDEO,), filename=NAME, subtitles_url=SUBS
+        ),
+        id="video with subtitles -> remux, keeps the subtitles",
     ),
     pytest.param(
         {"needs_remux": True},
@@ -452,7 +485,9 @@ PLAN_CASES = [
     pytest.param(
         {"subtitles_url": SUBS, "needs_proxy": True},
         "video",
-        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME),
+        TunnelPlan(
+            processing="remux", urls=(VIDEO,), filename=NAME, subtitles_url=SUBS
+        ),
         id="remux beats proxy (subtitles)",
     ),
     pytest.param(
@@ -782,7 +817,9 @@ PIPELINE_CASES = [
         {"needs_proxy": True, "subtitles_url": SUBS},
         True,
         "auto",
-        TunnelPlan(processing="remux", urls=(VIDEO,), filename=NAME),
+        TunnelPlan(
+            processing="remux", urls=(VIDEO,), filename=NAME, subtitles_url=SUBS
+        ),
         id="tiktok-like with subtitles -> remux",
     ),
     pytest.param(

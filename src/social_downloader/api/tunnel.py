@@ -18,6 +18,7 @@ from social_downloader.infra.ffmpeg import (
     start_ffmpeg,
     stop_ffmpeg,
 )
+from social_downloader.infra.ffmpeg_args import remux_args
 from social_downloader.infra.http import upstream_headers
 
 _COPIED_HEADERS: Final = ("accept-ranges", "content-type", "content-length")
@@ -116,3 +117,21 @@ async def proxy(
         status_code=upstream.status_code,
         headers=response_headers,
     )
+
+
+async def remux(record: TunnelRecord, *, binary: str = FFMPEG_BINARY) -> Response:
+    expected = {"merge": 2, "remux": 1}.get(record.plan.processing)
+    if expected is None or len(record.plan.urls) != expected:
+        return Response(status_code=500)
+
+    container = record.plan.filename.rsplit(".", 1)[-1]
+    headers = upstream_headers(record.headers, record.service, None)
+    args = remux_args(
+        record.plan.urls,
+        container=container,
+        headers=headers,
+        subtitles_url=record.plan.subtitles_url,
+    )
+    if args is None:
+        return Response(status_code=500)
+    return await render(args, record.plan.filename, binary=binary)

@@ -36,6 +36,7 @@ class TunnelPlan:
     filename: str
     is_hls: bool = False
     audio: AudioSettings | None = None
+    subtitles_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -164,12 +165,14 @@ def plan_action(
                     urls=(result.url, result.audio_url),
                     is_hls=True,
                     filename=result.filename,
+                    subtitles_url=result.subtitles_url,
                 )
             return TunnelPlan(
                 processing="remux",
                 urls=(result.url,),
                 is_hls=True,
                 filename=result.filename,
+                subtitles_url=result.subtitles_url,
             )
         case "mute":
             if result.audio_url is not None and not result.is_hls:
@@ -190,10 +193,14 @@ def plan_action(
                     processing="merge",
                     urls=(result.url, result.audio_url),
                     filename=result.filename,
+                    subtitles_url=result.subtitles_url,
                 )
             if result.subtitles_url is not None or result.needs_remux:
                 return TunnelPlan(
-                    processing="remux", urls=(result.url,), filename=result.filename
+                    processing="remux",
+                    urls=(result.url,),
+                    filename=result.filename,
+                    subtitles_url=result.subtitles_url,
                 )
             if result.needs_proxy:
                 return TunnelPlan(

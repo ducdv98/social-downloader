@@ -12,11 +12,12 @@ from typing import Annotated
 import httpx
 import pytest
 import respx
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Response
 from fastapi.testclient import TestClient
 
+from social_downloader.api import app as app_module
 from social_downloader.api.app import app, get_hmac_key, get_tunnel_store, lifespan
-from social_downloader.domain.action import TunnelPlan
+from social_downloader.domain.action import ProcessingType, TunnelPlan
 from social_downloader.domain.store import Store
 from social_downloader.domain.tunnel import TunnelRecord
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
@@ -46,14 +47,15 @@ def _now_ms() -> int:
 
 def _tunnel(
     *,
+    record: TunnelRecord = RECORD,
     store: Store | None = None,
     hmac_key: bytes | None = None,
     now_ms: int | None = None,
 ) -> str:
-    """A tunnel URL for RECORD, by default in the app's store, with its key."""
+    """A tunnel URL for a record (RECORD by default), in the app's store."""
     return asyncio.run(
         create_tunnel(
-            RECORD,
+            record,
             store=store if store is not None else app.state.tunnel_store,
             hmac_key=hmac_key if hmac_key is not None else app.state.hmac_key,
             base_url="http://testserver",
@@ -267,3 +269,76 @@ def test_cdn_down_gives_500(client: TestClient) -> None:
         response = client.get(_tunnel())
     assert response.status_code == 500
     assert response.content == b""
+
+
+# --- dispatch on plan.processing (Phase 6) --------------------------------------------
+#
+# cobalt: stream/stream.js lines 9-26. merge and remux go to ffmpeg's remux (mute
+# joins them in item 3); audio and gif wait for items 3 and 4.
+
+
+def _ffmpeg_record(processing: ProcessingType, urls: tuple[str, ...]) -> TunnelRecord:
+    return TunnelRecord(
+        plan=TunnelPlan(
+            processing=processing,
+            urls=urls,
+            filename="tiktok_123.mp4",
+            subtitles_url="https://cdn.example/s.vtt",
+        ),
+        service="tiktok",
+        headers={"cookie": "tt_chain_token=abc"},
+    )
+
+
+@pytest.fixture
+def remux_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
+    """Replace the remux that api/app.py imported, and record each call."""
+    calls: list[TunnelRecord] = []
+
+    async def fake_remux(record: TunnelRecord) -> Response:
+        calls.append(record)
+        return Response(status_code=200, content=b"remuxed")
+
+    monkeypatch.setattr(app_module, "remux", fake_remux)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param(
+            _ffmpeg_record("merge", (CDN, "https://cdn.example/a.m4a")), id="merge"
+        ),
+        pytest.param(_ffmpeg_record("remux", (CDN,)), id="remux"),
+    ],
+)
+def test_merge_and_remux_go_to_remux(
+    client: TestClient, remux_calls: list[TunnelRecord], record: TunnelRecord
+) -> None:
+    response = client.get(_tunnel(record=record))
+    assert response.status_code == 200
+    assert response.content == b"remuxed"
+    assert remux_calls == [record]  # the whole record survived the store
+
+
+@pytest.mark.parametrize("processing", ["mute", "gif", "audio"])
+def test_processing_without_a_handler_gives_500(
+    client: TestClient, remux_calls: list[TunnelRecord], processing: ProcessingType
+) -> None:
+    with respx.mock(assert_all_called=False) as router:
+        cdn_route = router.get(CDN).mock(return_value=httpx.Response(200, content=BODY))
+        response = client.get(_tunnel(record=_ffmpeg_record(processing, (CDN,))))
+    assert response.status_code == 500
+    assert response.content == b""
+    assert remux_calls == []
+    assert not cdn_route.called  # not proxied either
+
+
+def test_proxy_plan_does_not_go_to_remux(
+    client: TestClient, remux_calls: list[TunnelRecord]
+) -> None:
+    with respx.mock(assert_all_called=True) as router:
+        router.get(CDN).mock(return_value=httpx.Response(200, content=BODY))
+        response = client.get(_tunnel())
+    assert response.content == BODY
+    assert remux_calls == []
