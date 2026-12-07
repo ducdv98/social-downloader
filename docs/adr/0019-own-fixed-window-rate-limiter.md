@@ -1,0 +1,53 @@
+# 0019: Our own fixed-window rate limiter behind a store Protocol
+
+- **Status:** Accepted
+- **Date:** 2026-12-07
+
+## Context
+`POST /` and `GET /tunnel` have no limit, so one client in a loop can get our IP
+blocked by TikTok or Twitter, or keep every ffmpeg slot busy (ADR 0017).
+
+cobalt limits both routes with `express-rate-limit` (`core/api.js:68-110`):
+
+- `apiLimiter` on `POST /`: `RATELIMIT_WINDOW` 60 s, `RATELIMIT_MAX` 20; over the
+  limit it answers `429` with `error.api.rate_exceeded` and
+  `context: { limit: env.rateLimitWindow }` (the window, not the max).
+- `apiTunnelLimiter` on `GET /tunnel`: `TUNNEL_RATELIMIT_WINDOW` 60 s,
+  `TUNNEL_RATELIMIT_MAX` 40; over the limit it answers a bare `429`.
+- The key is `hashHmac(getIP(req), 'rate')` in base64url. `getIP`
+  (`processing/request.js:129-140`) strips `::ffff:`, keeps an IPv4 address whole
+  and zeroes an IPv6 address after its first 56 bits. `rateSalt` is 64 random
+  bytes per start, shared with the cluster workers (`security/secrets.js`).
+- Both stores count in a fixed window that starts at the client's first hit:
+  the memory store resets a client when `resetTime <= now`, and the Redis store
+  runs `SET key 1 PX windowMs`, then `INCR`. A blocked request still counts.
+- `standardHeaders: 'draft-6'` sends `RateLimit-Policy: 20;w=60`,
+  `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`, plus
+  `Retry-After` on a `429`.
+
+## Options considered
+1. A library such as `slowapi` (a port of `flask-limiter`): little code, but its
+   decorator API needs the `Request` in every route signature, its windows and
+   headers differ from cobalt's, and its storage layer is its own, not our
+   Protocols.
+2. Our own fixed window: about 30 lines of logic that match cobalt exactly, a
+   pure part that is easy to test with a fake clock, and a `RateLimitStore`
+   Protocol, so Phase 8 adds a Redis store the same way it adds `RedisStore`
+   for tunnels.
+
+## Decision
+Option 2. `domain/ratelimit.py` holds the pure parts (IP grouping, the HMAC key,
+the decision from a hit count) and the `RateLimitStore` Protocol;
+`infra/memory_ratelimit.py` holds the in-memory fixed window. Cobalt's defaults,
+the `/56` grouping, the hashed key, the `429` shapes and the draft-6 headers stay
+the same.
+
+## Consequences
+- The memory store counts per process. With several workers each one has its
+  own counters, so a client gets the limit once per worker until Phase 8 adds
+  the Redis store; the rate salt then has to be shared too, like
+  `TUNNEL_HMAC_KEY` (ADR 0018).
+- A fixed window allows a burst of up to twice the limit around a window edge
+  (20 hits at second 59, 20 more at second 61). cobalt accepts the same.
+- The client IP and the reverse proxy rule (cobalt's `trust proxy`) are decided
+  in item 2b, in an amendment to this ADR.
