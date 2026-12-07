@@ -18,6 +18,12 @@ from pydantic import SecretStr, ValidationError
 
 from social_downloader.api.app import app, get_settings, lifespan
 from social_downloader.api.settings import Settings
+from social_downloader.domain.ratelimit import (
+    RATELIMIT_MAX,
+    RATELIMIT_WINDOW_SECONDS,
+    TUNNEL_RATELIMIT_MAX,
+    TUNNEL_RATELIMIT_WINDOW_SECONDS,
+)
 from social_downloader.domain.url import SERVICES
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
 from social_downloader.infra.ffmpeg import FFMPEG_BINARY, MAX_FFMPEG_PROCESSES
@@ -34,6 +40,10 @@ def test_defaults_come_from_the_existing_constants() -> None:
     assert settings.max_ffmpeg_processes == MAX_FFMPEG_PROCESSES
     assert settings.ffmpeg_binary == FFMPEG_BINARY
     assert settings.tunnel_hmac_key is None
+    assert settings.ratelimit_window == RATELIMIT_WINDOW_SECONDS
+    assert settings.ratelimit_max == RATELIMIT_MAX
+    assert settings.tunnel_ratelimit_window == TUNNEL_RATELIMIT_WINDOW_SECONDS
+    assert settings.tunnel_ratelimit_max == TUNNEL_RATELIMIT_MAX
 
 
 def test_default_values() -> None:
@@ -44,6 +54,11 @@ def test_default_values() -> None:
     assert settings.tunnel_lifespan == 90
     assert settings.max_ffmpeg_processes == 4
     assert settings.ffmpeg_binary == "ffmpeg"
+    # cobalt: core/env.js lines 75-79 (RATELIMIT_* 60 / 20, TUNNEL_RATELIMIT_* 60 / 40).
+    assert settings.ratelimit_window == 60
+    assert settings.ratelimit_max == 20
+    assert settings.tunnel_ratelimit_window == 60
+    assert settings.tunnel_ratelimit_max == 40
 
 
 def test_every_service_is_enabled_by_default() -> None:
@@ -65,6 +80,20 @@ READ_CASES = [
         "/usr/local/bin/ffmpeg",
         id="ffmpeg binary",
     ),
+    # The rate-limit variables keep cobalt's names: RATELIMIT, not RATE_LIMIT.
+    pytest.param("RATELIMIT_WINDOW", "30", "ratelimit_window", 30, id="api window"),
+    pytest.param("RATELIMIT_MAX", "100", "ratelimit_max", 100, id="api max"),
+    pytest.param(
+        "TUNNEL_RATELIMIT_WINDOW",
+        "120",
+        "tunnel_ratelimit_window",
+        120,
+        id="tunnel window",
+    ),
+    pytest.param(
+        "TUNNEL_RATELIMIT_MAX", "80", "tunnel_ratelimit_max", 80, id="tunnel max"
+    ),
+    pytest.param("RATELIMIT_MAX", "1", "ratelimit_max", 1, id="smallest max"),
     # pydantic-settings matches names case-insensitively by default.
     pytest.param("tunnel_lifespan", "120", "tunnel_lifespan", 120, id="lowercase name"),
 ]
@@ -82,11 +111,26 @@ def test_reads_a_variable(
     assert getattr(Settings(), attribute) == expected
 
 
+def test_the_spelling_with_an_underscore_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Unknown variables are ignored (item 1), so RATE_LIMIT_MAX changes nothing.
+    monkeypatch.setenv("RATE_LIMIT_MAX", "5")
+    assert Settings().ratelimit_max == RATELIMIT_MAX
+
+
 # (variable, raw value). Every row would quietly become the default in cobalt
 # ("0", "abc" and "" are falsy after parseInt); here each one stops the server.
 BAD_NUMBER_CASES = [
     pytest.param(variable, raw, id=f"{variable}={raw!r}")
-    for variable in ("TUNNEL_LIFESPAN", "MAX_FFMPEG_PROCESSES")
+    for variable in (
+        "TUNNEL_LIFESPAN",
+        "MAX_FFMPEG_PROCESSES",
+        "RATELIMIT_WINDOW",
+        "RATELIMIT_MAX",
+        "TUNNEL_RATELIMIT_WINDOW",
+        "TUNNEL_RATELIMIT_MAX",
+    )
     for raw in ("0", "-1", "abc", "1.5", "")
 ]
 

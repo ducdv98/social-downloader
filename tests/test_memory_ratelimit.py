@@ -37,6 +37,16 @@ def test_memory_store_fits_the_rate_limit_store_protocol() -> None:
     assert store is not None
 
 
+def test_protocol_can_be_checked_at_runtime() -> None:
+    # get_rate_limit_store (api/app.py) checks app.state with isinstance, which
+    # only works on a Protocol marked @runtime_checkable (Phase 7, item 2c).
+    assert isinstance(MemoryRateLimitStore(), RateLimitStore)
+
+
+def test_runtime_check_rejects_an_object_without_hit() -> None:
+    assert not isinstance(object(), RateLimitStore)
+
+
 def test_default_clock_works() -> None:
     # No fake clock: time.monotonic is used. 60 seconds can't pass during the test.
     store = MemoryRateLimitStore()

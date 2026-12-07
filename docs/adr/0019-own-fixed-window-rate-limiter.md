@@ -88,3 +88,58 @@ Consequences:
   `garbage`), and `TestClient`'s default peer is `testclient`. `group_ip` returns
   `None` for both; item 2c decides what the limiter does then.
 - Tests: "client IP behind a reverse proxy" in `tests/test_app.py`.
+
+## Amendment (2026-12-07): the limiter on the routes (item 2c)
+Item 2c connects the pieces from 2a and 2b to `POST /` and `GET /tunnel`.
+
+Change:
+- `Settings` gets `ratelimit_window`, `ratelimit_max`, `tunnel_ratelimit_window`
+  and `tunnel_ratelimit_max` (`PositiveInt`, read from cobalt's variable names
+  `RATELIMIT_WINDOW`, `RATELIMIT_MAX`, `TUNNEL_RATELIMIT_WINDOW`,
+  `TUNNEL_RATELIMIT_MAX`; defaults 60 / 20 and 60 / 40 from `domain/ratelimit.py`).
+  A bad value stops the startup, where cobalt's `parseInt(x) || default` falls back.
+- `api/ratelimit.py`: `RateLimitRule`, `rule_for` (which rule, if any, applies to
+  a method and path), `client_group` (what gets hashed) and `rate_limit_headers`
+  (the draft-6 headers). `api/errors.py`: `rate_exceeded_response`, a `429` with
+  `context.limit` set to the window, as in cobalt's `handleRateExceeded`.
+- A `_rate_limit` HTTP middleware in `api/app.py`, with the store and a 64-byte
+  random salt in `app.state` (lifespan), read through `get_rate_limit_store` and
+  `get_rate_salt`. `RateLimitStore` is now `@runtime_checkable` for that check.
+
+Decisions:
+1. **A middleware, not a FastAPI dependency.** Our routes return `Response`
+   objects directly, and FastAPI drops the headers a dependency sets in that case.
+   A dependency also can't answer `429` without raising. The middleware answers
+   `429` itself, or adds the headers to whatever the route returned (streaming
+   tunnel responses included).
+2. **A host that is not an IP address is still limited.** `client_group` returns
+   the `group_ip` result, else the raw host (`"testclient"`, garbage copied from a
+   trusted proxy's `X-Forwarded-For`), else `"unknown"` when `request.client` is
+   `None`. cobalt's `ipaddr.parse` throws in these cases; we never leave a request
+   unlimited and never crash.
+3. **Order: proxy headers → `_check_headers` → `_rate_limit` → route.** A request
+   with a bad `Accept` or `Content-Type` is not counted, as in cobalt. A body over
+   1024 bytes is not counted either, while cobalt counts it (`express.json` runs
+   after `apiLimiter`); matching that would mean splitting `_check_headers`, and
+   the rejection costs us nothing upstream. A body that fails validation is counted,
+   as in cobalt, because validation happens in the route.
+4. **One store, keys prefixed by the rule name** (`api:<key>`, `tunnel:<key>`), so
+   the two routes count separately, like cobalt's `createStore('api')` and
+   `createStore('tunnel')`. A Redis store in Phase 8 can use the same prefixes.
+5. **Only `GET /tunnel` is limited, not `HEAD`.** FastAPI's GET routes answer
+   `HEAD` with `405` (Express's `app.get` also serves `HEAD`), so a `HEAD` never
+   reaches a tunnel and has nothing to limit.
+
+Consequences:
+- Every limited response carries `RateLimit-Policy`, `RateLimit-Limit`,
+  `RateLimit-Remaining` and `RateLimit-Reset`; a `429` adds `Retry-After`. A
+  blocked request still counts and never reaches the route.
+- A small deviation: the tunnel `429` has no body, while Express's
+  `res.sendStatus(429)` writes `Too Many Requests` as `text/plain`.
+- A browser can't read the `RateLimit-*` headers until CORS lists them in
+  `Access-Control-Expose-Headers`, as cobalt does (`core/api.js:114-122`). We have
+  no CORS yet (PROGRESS open question 44).
+- Counters and the salt are still per process (see the first Consequences).
+- Tests: `tests/test_api_ratelimit.py`, the rate-limit sections of
+  `tests/test_settings.py` and `tests/test_memory_ratelimit.py`, and "rate limiting
+  on the routes" in `tests/test_app.py`.

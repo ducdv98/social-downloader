@@ -3,6 +3,12 @@ from typing import Annotated
 from pydantic import HttpUrl, PositiveInt, SecretStr, StringConstraints, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from social_downloader.domain.ratelimit import (
+    RATELIMIT_MAX,
+    RATELIMIT_WINDOW_SECONDS,
+    TUNNEL_RATELIMIT_MAX,
+    TUNNEL_RATELIMIT_WINDOW_SECONDS,
+)
 from social_downloader.domain.url import SERVICES
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
 from social_downloader.infra.ffmpeg import FFMPEG_BINARY, MAX_FFMPEG_PROCESSES
@@ -18,6 +24,11 @@ class Settings(BaseSettings):
     max_ffmpeg_processes: PositiveInt = MAX_FFMPEG_PROCESSES
     ffmpeg_binary: Annotated[str, StringConstraints(min_length=1)] = FFMPEG_BINARY
     tunnel_hmac_key: SecretStr | None = None
+
+    ratelimit_window: PositiveInt = RATELIMIT_WINDOW_SECONDS
+    ratelimit_max: PositiveInt = RATELIMIT_MAX
+    tunnel_ratelimit_window: PositiveInt = TUNNEL_RATELIMIT_WINDOW_SECONDS
+    tunnel_ratelimit_max: PositiveInt = TUNNEL_RATELIMIT_MAX
 
     @field_validator("disabled_services", mode="before")
     @classmethod

@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 import pytest
 
-# Every environment variable that api/settings.py reads (Phase 7, item 1).
+# Every environment variable that api/settings.py reads (Phase 7, items 1 and 2c).
 SETTINGS_VARIABLES = (
     "API_URL",
     "DISABLED_SERVICES",
@@ -15,6 +15,10 @@ SETTINGS_VARIABLES = (
     "MAX_FFMPEG_PROCESSES",
     "FFMPEG_BINARY",
     "TUNNEL_HMAC_KEY",
+    "RATELIMIT_WINDOW",
+    "RATELIMIT_MAX",
+    "TUNNEL_RATELIMIT_WINDOW",
+    "TUNNEL_RATELIMIT_MAX",
 )
 
 

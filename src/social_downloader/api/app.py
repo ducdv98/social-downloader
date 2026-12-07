@@ -16,6 +16,13 @@ from social_downloader.api.errors import (
     ApiErrorCode,
     error_response,
     from_validation_error,
+    rate_exceeded_response,
+)
+from social_downloader.api.ratelimit import (
+    RATE_SALT_BYTES,
+    client_group,
+    rate_limit_headers,
+    rule_for,
 )
 from social_downloader.api.schemas import (
     ApiRequest,
@@ -40,6 +47,13 @@ from social_downloader.domain.action import (
 )
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor
+from social_downloader.domain.ratelimit import (
+    RateLimitStore,
+    rate_key,
+)
+from social_downloader.domain.ratelimit import (
+    decide as decide_ratelimit,
+)
 from social_downloader.domain.store import Store
 from social_downloader.domain.tunnel import TunnelRecord, TunnelRejected
 from social_downloader.domain.url import SERVICES, Extracted, extract, normalize_url
@@ -47,6 +61,7 @@ from social_downloader.extractors.registry import build_registry
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
 from social_downloader.infra.ffmpeg import FfmpegSlots
 from social_downloader.infra.http import create_http_client
+from social_downloader.infra.memory_ratelimit import MemoryRateLimitStore
 from social_downloader.infra.memory_store import MemoryStore
 from social_downloader.services.resolve import resolve
 from social_downloader.services.tunnel import (
@@ -128,6 +143,20 @@ def get_ffmpeg_slots(request: Request) -> FfmpegSlots:
     if not isinstance(slots, FfmpegSlots):
         raise RuntimeError("No ffmpeg slots in app.state: did the lifespan run?")
     return slots
+
+
+def get_rate_limit_store(request: Request) -> RateLimitStore:
+    store = getattr(request.app.state, "rate_limit_store", None)
+    if not isinstance(store, RateLimitStore):
+        raise RuntimeError("No rate limit store in app.state: did the lifespan run?")
+    return store
+
+
+def get_rate_salt(request: Request) -> bytes:
+    salt = getattr(request.app.state, "rate_salt", None)
+    if not isinstance(salt, bytes):
+        raise RuntimeError("No rate salt in app.state: did the lifespan run?")
+    return salt
 
 
 def get_settings(request: Request) -> Settings:
@@ -219,10 +248,45 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             else secrets.token_bytes(HMAC_KEY_MIN_BYTES)
         )
         app.state.ffmpeg_slots = FfmpegSlots(settings.max_ffmpeg_processes)
+        app.state.rate_limit_store = MemoryRateLimitStore()
+        app.state.rate_salt = secrets.token_bytes(RATE_SALT_BYTES)
         yield
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+@app.middleware("http")
+async def _rate_limit(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    settings = get_settings(request)
+    rule = rule_for(request.method, request.url.path, settings)
+    if rule is None:
+        return await call_next(request)
+
+    host = request.client.host if request.client else None
+    key = f"{rule.name}:{rate_key(client_group(host), salt=get_rate_salt(request))}"
+    hit = await get_rate_limit_store(request).hit(key, rule.window_seconds)
+    decision = decide_ratelimit(hit, limit=rule.limit)
+    headers = rate_limit_headers(decision, rule.window_seconds)
+
+    if not decision.allowed:
+        response: Response
+        match rule.name:
+            case "api":
+                response = _json(*rate_exceeded_response(rule.window_seconds))
+            case "tunnel":
+                response = Response(status_code=429)
+            case _:
+                assert_never(rule.name)
+        response.headers.update(headers)
+        response.headers["retry-after"] = str(decision.reset_seconds)
+        return response
+
+    response = await call_next(request)
+    response.headers.update(headers)
+    return response
 
 
 @app.middleware("http")

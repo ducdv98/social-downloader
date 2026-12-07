@@ -3,9 +3,13 @@ import hmac
 import ipaddress
 import math
 from dataclasses import dataclass
-from typing import Final, Protocol
+from typing import Final, Protocol, runtime_checkable
 
 IPV6_PREFIX: Final[int] = 56
+RATELIMIT_WINDOW_SECONDS: Final[int] = 60
+RATELIMIT_MAX: Final[int] = 20
+TUNNEL_RATELIMIT_WINDOW_SECONDS: Final[int] = 60
+TUNNEL_RATELIMIT_MAX: Final[int] = 40
 
 
 def group_ip(ip: str, *, ipv6_prefix: int = IPV6_PREFIX) -> str | None:
@@ -37,6 +41,7 @@ class Hit:
     reset_after: float  # seconds until the window ends
 
 
+@runtime_checkable
 class RateLimitStore(Protocol):
     async def hit(self, key: str, window_seconds: int) -> Hit: ...
 

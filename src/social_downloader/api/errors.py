@@ -16,6 +16,7 @@ class ApiErrorCode(StrEnum):
     HEADER_ACCEPT = "header.accept"
     HEADER_CONTENT_TYPE = "header.content_type"
     TUNNEL_UNSUPPORTED = "service.tunnel_unsupported"
+    RATE_EXCEEDED = "rate_exceeded"
 
 
 def error_response(
@@ -49,3 +50,15 @@ def from_validation_error(
         if error["loc"] == ("body",) and error["type"] == "missing":
             return error_response(ApiErrorCode.LINK_MISSING)
     return error_response(ApiErrorCode.INVALID_BODY)
+
+
+def rate_exceeded_response(window_seconds: int) -> tuple[int, ErrorResponse]:
+    return (
+        429,
+        ErrorResponse(
+            error=ErrorInfo(
+                code=f"{_PREFIX}{ApiErrorCode.RATE_EXCEEDED}",
+                context=ErrorContext(limit=window_seconds),
+            )
+        ),
+    )

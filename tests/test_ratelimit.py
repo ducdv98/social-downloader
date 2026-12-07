@@ -5,6 +5,10 @@ import pytest
 
 from social_downloader.domain.ratelimit import (
     IPV6_PREFIX,
+    RATELIMIT_MAX,
+    RATELIMIT_WINDOW_SECONDS,
+    TUNNEL_RATELIMIT_MAX,
+    TUNNEL_RATELIMIT_WINDOW_SECONDS,
     Hit,
     RateLimitDecision,
     decide,
@@ -21,6 +25,14 @@ from social_downloader.domain.ratelimit import (
 
 def test_ipv6_prefix_matches_cobalt() -> None:
     assert IPV6_PREFIX == 56
+
+
+def test_default_limits_match_cobalt() -> None:
+    # core/env.js lines 75-79. The Settings defaults read these (Phase 7, item 2c).
+    assert RATELIMIT_WINDOW_SECONDS == 60
+    assert RATELIMIT_MAX == 20
+    assert TUNNEL_RATELIMIT_WINDOW_SECONDS == 60
+    assert TUNNEL_RATELIMIT_MAX == 40
 
 
 # (raw client address, expected group)
