@@ -10,8 +10,9 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from social_downloader.api.app import Resolver, app, get_resolver
+from social_downloader.api.app import TRUSTED_PROXIES, Resolver, app, get_resolver
 from social_downloader.api.errors import (
     ApiErrorCode,
     critical_response,
@@ -1493,3 +1494,102 @@ def test_tunnel_links_use_the_tunnel_lifespan(
     assert isinstance(body, TunnelResponse)
     exp = int(parse_qs(urlsplit(body.url).query)["exp"][0])
     assert before + seconds * 1000 <= exp <= after + seconds * 1000
+
+
+# --- client IP behind a reverse proxy (Phase 7, item 2b) -----------------------------
+#
+# cobalt: `app.set('trust proxy', ['loopback', 'uniquelocal'])` (core/api.js line
+# 112). X-Forwarded-For is read only when the TCP peer is one of those ranges, and
+# then from the right, skipping trusted entries. TestClient's `client=` sets the
+# peer; a temporary route echoes what the app ended up with.
+
+type ClientFrom = Callable[[str], TestClient]
+
+
+@pytest.fixture
+def client_from() -> Iterator[ClientFrom]:
+    """Add GET /_test_ip, then give the test a function: peer address -> client."""
+
+    async def echo_ip(request: Request) -> dict[str, str]:
+        assert request.client is not None
+        # base_url is what tunnel links are built from when API_URL is not set.
+        return {"host": request.client.host, "base_url": str(request.base_url)}
+
+    app.add_api_route("/_test_ip", echo_ip, methods=["GET"])
+    try:
+        with ExitStack() as stack:
+
+            def make(peer: str) -> TestClient:
+                return stack.enter_context(TestClient(app, client=(peer, 50000)))
+
+            yield make
+    finally:
+        app.router.routes.pop()
+
+
+def test_trusted_proxies_match_cobalt() -> None:
+    # Express's proxy-addr: "loopback" and "uniquelocal" ("linklocal" is not used).
+    assert TRUSTED_PROXIES == (
+        "127.0.0.0/8",
+        "::1/128",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "fc00::/7",
+    )
+
+
+# (peer, X-Forwarded-For or None, expected request.client.host)
+CLIENT_IP_CASES = [
+    pytest.param(
+        "203.0.113.9", "1.2.3.4", "203.0.113.9", id="public-peer-spoof-ignored"
+    ),
+    pytest.param("127.0.0.1", "1.2.3.4", "1.2.3.4", id="loopback-v4"),
+    pytest.param("::1", "1.2.3.4", "1.2.3.4", id="loopback-v6"),
+    pytest.param("10.0.0.2", "1.2.3.4", "1.2.3.4", id="10/8"),
+    pytest.param("172.16.0.1", "1.2.3.4", "1.2.3.4", id="172.16/12-low-edge"),
+    pytest.param("172.31.255.255", "1.2.3.4", "1.2.3.4", id="172.16/12-high-edge"),
+    pytest.param("172.32.0.1", "1.2.3.4", "172.32.0.1", id="just-outside-172.16/12"),
+    pytest.param("192.168.1.1", "1.2.3.4", "1.2.3.4", id="192.168/16"),
+    pytest.param("fd12::1", "1.2.3.4", "1.2.3.4", id="fc00::/7-covers-fd"),
+    pytest.param("169.254.1.1", "1.2.3.4", "169.254.1.1", id="link-local-not-trusted"),
+    pytest.param("10.0.0.2", "6.6.6.6, 1.2.3.4", "1.2.3.4", id="forged-left-entry"),
+    pytest.param("10.0.0.2", "1.2.3.4, 192.168.1.5", "1.2.3.4", id="two-proxies"),
+    pytest.param("10.0.0.2", "2001:db8::1", "2001:db8::1", id="ipv6-client"),
+    pytest.param("10.0.0.2", None, "10.0.0.2", id="no-header"),
+]
+
+
+@pytest.mark.parametrize(("peer", "forwarded_for", "expected"), CLIENT_IP_CASES)
+def test_client_ip_behind_a_proxy(
+    client_from: ClientFrom, peer: str, forwarded_for: str | None, expected: str
+) -> None:
+    headers = {} if forwarded_for is None else {"x-forwarded-for": forwarded_for}
+    response = client_from(peer).get("/_test_ip", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["host"] == expected
+
+
+def test_trusted_proxy_sets_the_scheme(client_from: ClientFrom) -> None:
+    # A TLS proxy talks plain HTTP to us; X-Forwarded-Proto keeps tunnel links https.
+    response = client_from("10.0.0.2").get(
+        "/_test_ip", headers={"x-forwarded-proto": "https"}
+    )
+    assert response.json()["base_url"] == "https://testserver/"
+
+
+def test_untrusted_peer_cannot_set_the_scheme(client_from: ClientFrom) -> None:
+    response = client_from("203.0.113.9").get(
+        "/_test_ip", headers={"x-forwarded-proto": "https"}
+    )
+    assert response.json()["base_url"] == "http://testserver/"
+
+
+def test_proxy_middleware_is_the_outermost_layer() -> None:
+    # Starlette puts the last added middleware first in user_middleware, and that
+    # one runs first. The IP must be fixed before any other layer (the 2c limiter)
+    # reads it.
+    # `cls` is typed as a factory Protocol, which mypy says can never be this
+    # class; widening it to `object` allows the identity check.
+    outermost: object = app.user_middleware[0].cls
+    assert outermost is ProxyHeadersMiddleware

@@ -10,6 +10,7 @@ import httpx
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from social_downloader.api.errors import (
     ApiErrorCode,
@@ -58,6 +59,15 @@ _JSON_MEDIA_TYPE = re.compile(r"application/json(; charset=utf-8)?")
 _MAX_BODY_BYTES = 1024
 _TUNNELED: Final[frozenset[ProcessingType]] = frozenset(
     {"proxy", "merge", "remux", "mute", "audio", "gif"}
+)
+
+TRUSTED_PROXIES: Final[tuple[str, ...]] = (
+    "127.0.0.0/8",
+    "::1/128",  # loopback
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "fc00::/7",  # unique local
 )
 
 type Resolver = Callable[[ApiRequest, Extracted], Awaitable[tuple[int, ResponseModel]]]
@@ -240,6 +250,9 @@ async def _check_headers(
         return _json(*error_response(ApiErrorCode.INVALID_BODY))
 
     return await call_next(request)
+
+
+app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=list(TRUSTED_PROXIES))
 
 
 @app.exception_handler(RequestValidationError)

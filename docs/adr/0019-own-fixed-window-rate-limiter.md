@@ -51,3 +51,40 @@ the same.
   (20 hits at second 59, 20 more at second 61). cobalt accepts the same.
 - The client IP and the reverse proxy rule (cobalt's `trust proxy`) are decided
   in item 2b, in an amendment to this ADR.
+
+## Amendment (2026-12-07): the client IP behind a reverse proxy (item 2b)
+Behind a reverse proxy every connection comes from the proxy, so
+`request.client.host` would be the same for every user, and they would all share
+one limit. The proxy sends the real address in `X-Forwarded-For`, but any client
+can send that header too, so it may only be believed when the connection comes
+from a trusted proxy.
+
+cobalt: `app.set('trust proxy', ['loopback', 'uniquelocal'])` (`core/api.js:112`).
+Express's `proxy-addr` then reads `X-Forwarded-For` only when the peer is in
+`127.0.0.0/8`, `::1/128`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or
+`fc00::/7`, from the right, skipping trusted entries; the first untrusted entry is
+`req.ip`, which `getIP` reads.
+
+Change: `app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=...)` in
+`api/app.py`, with uvicorn's middleware and cobalt's six ranges as the constant
+`TRUSTED_PROXIES`. It is the same algorithm (checked against uvicorn 0.54.0, which
+accepts CIDR ranges and walks the header from the right). It is added inside the
+app, not left to uvicorn's server flags (`--forwarded-allow-ips`, default
+`127.0.0.1`), so `TestClient` runs it and every way of starting the app behaves
+the same. It is added after every other middleware, so it is the outermost layer
+and the limiter already sees the real client. No setting: cobalt has none, and
+only the same host or a private network can claim to be a proxy.
+
+Consequences:
+- The middleware also takes the scheme from `X-Forwarded-Proto` when the peer is
+  trusted, so `request.base_url` is `https://…` behind a TLS proxy, and tunnel
+  links are right without `API_URL` (Express's `req.protocol` follows the same
+  rule).
+- A small deviation: Express turns an IPv4-mapped peer (`::ffff:10.0.0.2`) into
+  IPv4 before the trust check; uvicorn doesn't, so such a peer is not trusted.
+  These peers only appear when the server listens on `::` (dual stack).
+- uvicorn copies the chosen entry as it is, without checking that it is an IP
+  address (`X-Forwarded-For: garbage` from a trusted peer gives the host
+  `garbage`), and `TestClient`'s default peer is `testclient`. `group_ip` returns
+  `None` for both; item 2c decides what the limiter does then.
+- Tests: "client IP behind a reverse proxy" in `tests/test_app.py`.
