@@ -101,7 +101,7 @@ Take one step per session. Tick boxes as you go.
 **Concepts:** middleware, pydantic-settings, JWT, rate-limit algorithms, structured logging, Prometheus.
 **Reference:** `security/api-keys.js`, `security/jwt.js`, `security/turnstile.js`, `core/env.js`, `store/redis-ratelimit.js`.
 
-- [ ] Settings from environment variables (disabled services, duration limit, …)
+- [x] Settings from environment variables (disabled services, API URL, tunnel lifespan, ffmpeg cap and binary, HMAC key; ADR 0018; duration limit deferred, see open question 47)
 - [ ] Rate limiting per IP (IPv6 grouped by /56)
 - [ ] API-key auth with per-key limits
 - [ ] Optional session JWT

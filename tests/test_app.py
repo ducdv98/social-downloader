@@ -2,9 +2,10 @@ import asyncio
 import json
 import time
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack
 from importlib.metadata import version
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from fastapi import Request
@@ -28,6 +29,7 @@ from social_downloader.api.schemas import (
     ResponseModel,
     TunnelResponse,
 )
+from social_downloader.api.settings import Settings
 from social_downloader.domain.action import AudioSettings, TunnelPlan
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import (
@@ -48,20 +50,22 @@ JSON = {"accept": "application/json", "content-type": "application/json"}
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(app)
+def client() -> Iterator[TestClient]:
+    # `with` runs the lifespan: POST / and GET / read app.state.settings (Phase 7).
+    with TestClient(app) as c:
+        yield c
 
 
 @pytest.fixture
-def bare_client() -> TestClient:
+def bare_client() -> Iterator[TestClient]:
     """A client that sends only the headers a test gives it.
 
     By default TestClient adds `accept: */*` to every request, so a test could
     never send a request without an Accept header.
     """
-    client = TestClient(app)
-    del client.headers["accept"]
-    return client
+    with TestClient(app) as c:
+        del c.headers["accept"]
+        yield c
 
 
 def _error(code: str, context: dict[str, str] | None = None) -> dict[str, Any]:
@@ -535,7 +539,8 @@ def crashing_client() -> Iterator[TestClient]:
 
     app.add_api_route("/_test_crash", crash, methods=["POST"])
     try:
-        yield TestClient(app, raise_server_exceptions=False)
+        with TestClient(app, raise_server_exceptions=False) as c:
+            yield c
     finally:
         app.router.routes.pop()
 
@@ -561,13 +566,16 @@ def use_resolver() -> Iterator[UseResolver]:
 
     The override is removed after the test, so the fake never leaks into
     other tests (dependency_overrides is a plain dict on the shared app).
+    The client is entered on an ExitStack, so the lifespan runs (POST / reads
+    app.state.settings) and stops when the test ends.
     """
+    with ExitStack() as stack:
 
-    def install(resolver: Resolver) -> TestClient:
-        app.dependency_overrides[get_resolver] = lambda: resolver
-        return TestClient(app)
+        def install(resolver: Resolver) -> TestClient:
+            app.dependency_overrides[get_resolver] = lambda: resolver
+            return stack.enter_context(TestClient(app))
 
-    yield install
+        yield install
     app.dependency_overrides.clear()
 
 
@@ -758,13 +766,16 @@ HMAC_KEY = b"k" * 32
 
 
 def _real_resolver(
-    extractors: Mapping[str, Extractor], store: Store | None = None
+    extractors: Mapping[str, Extractor],
+    store: Store | None = None,
+    settings: Settings | None = None,
 ) -> Resolver:
     """get_resolver called by hand, outside FastAPI.
 
     Its other dependencies are given directly: a bare request (only used for
     base_url, which is http://testserver/), a fresh store unless the test wants
-    to look inside one, and a fixed HMAC key.
+    to look inside one, a fixed HMAC key, and the default settings unless the
+    test builds its own.
     """
     http_request = Request(
         {
@@ -782,6 +793,7 @@ def _real_resolver(
         http_request=http_request,
         store=store if store is not None else MemoryStore(),
         hmac_key=HMAC_KEY,
+        settings=settings if settings is not None else Settings(),
     )
 
 
@@ -1340,3 +1352,144 @@ def test_ffmpeg_plans_still_need_phase_6(
     status, body = _resolve(resolver, fields)
     assert (status, body) == error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
     assert len(store) == 0  # nothing was stored for a link we didn't hand out
+
+
+# --- settings (Phase 7, item 1) -------------------------------------------------------
+#
+# Each test sets its variables first and then starts the app with `with
+# TestClient(app)`, because the lifespan reads the environment once, at startup.
+# tests/conftest.py clears the variables before every test.
+
+
+@pytest.fixture
+def started(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., TestClient]]:
+    """Give the test a function that sets variables, then starts the app."""
+    with ExitStack() as stack:
+
+        def start(**variables: str) -> TestClient:
+            for name, value in variables.items():
+                monkeypatch.setenv(name, value)
+            return stack.enter_context(TestClient(app))
+
+        yield start
+
+
+def test_disabled_service_gives_service_disabled(
+    started: Callable[..., TestClient],
+) -> None:
+    # cobalt: extract() checks `enabledServices.has(host)` (processing/url.js
+    # lines 192-203), and env.enabledServices comes from DISABLED_SERVICES.
+    c = started(DISABLED_SERVICES="twitter")
+    response = c.post("/", content=_body(URL), headers=JSON)
+    assert response.status_code == 400
+    assert response.json() == _error("service.disabled")
+
+
+def test_other_services_still_work_when_one_is_disabled(
+    started: Callable[..., TestClient],
+) -> None:
+    c = started(DISABLED_SERVICES="tiktok")
+    response = c.post("/", content=_body(URL), headers=JSON)
+    assert response.status_code == 200
+    assert response.json() == _stub("twitter", user="u", id="1")
+
+
+def test_disabled_check_runs_before_the_resolver(
+    started: Callable[..., TestClient],
+) -> None:
+    calls: list[Extracted] = []
+
+    async def spy(
+        request: ApiRequest, extracted: Extracted
+    ) -> tuple[int, ResponseModel]:
+        calls.append(extracted)
+        return await _stub_resolver(request, extracted)
+
+    app.dependency_overrides[get_resolver] = lambda: spy
+    c = started(DISABLED_SERVICES="twitter")
+    c.post("/", content=_body(URL), headers=JSON)
+    assert calls == []
+
+
+def test_instance_info_lists_only_enabled_services(
+    started: Callable[..., TestClient],
+) -> None:
+    # cobalt: `services: [...env.enabledServices]` (core/api.js line 58). The
+    # order stays the order of SERVICES.
+    c = started(DISABLED_SERVICES="youtube,tiktok")
+    assert _instance_info(c)["cobalt"]["services"] == ["twitter", "streamable"]
+
+
+def test_instance_info_shows_the_api_url(started: Callable[..., TestClient]) -> None:
+    # cobalt: `url: env.apiURL` (core/api.js line 55). HttpUrl adds the "/".
+    c = started(API_URL="https://dl.example.com")
+    assert _instance_info(c)["cobalt"]["url"] == "https://dl.example.com/"
+
+
+def test_instance_info_url_is_empty_without_api_url(client: TestClient) -> None:
+    assert _instance_info(client)["cobalt"]["url"] == ""
+
+
+def test_instance_info_start_time_does_not_change_between_starts() -> None:
+    # Only the settings part is built per request; the start time is still fixed
+    # when the module is imported.
+    with TestClient(app) as c:
+        first = _instance_info(c)["cobalt"]["startTime"]
+    with TestClient(app) as c:
+        second = _instance_info(c)["cobalt"]["startTime"]
+    assert first == second
+
+
+def _settings(monkeypatch: pytest.MonkeyPatch, **variables: str) -> Settings:
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    return Settings()
+
+
+def test_tunnel_links_use_api_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    # cobalt builds every tunnel link from API_URL (stream/manage.js line 59),
+    # not from the request, which can carry the wrong host behind a proxy.
+    settings = _settings(monkeypatch, API_URL="https://dl.example.com")
+    resolver = _real_resolver(
+        {"twitter": FixedExtractor(PROXY_RESULT)}, settings=settings
+    )
+    _, body = _resolve(resolver)
+    assert isinstance(body, TunnelResponse)
+    assert body.url.startswith("https://dl.example.com/tunnel?id=")
+
+
+def test_tunnel_links_keep_the_api_url_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A small deviation: cobalt's `new URL('/tunnel', apiURL)` drops a path, so
+    # https://example.com/media/ would give https://example.com/tunnel. We keep
+    # it, so the API can live under a path behind a reverse proxy (ADR 0018).
+    settings = _settings(monkeypatch, API_URL="https://example.com/media/")
+    resolver = _real_resolver(
+        {"twitter": FixedExtractor(PROXY_RESULT)}, settings=settings
+    )
+    _, body = _resolve(resolver)
+    assert isinstance(body, TunnelResponse)
+    assert body.url.startswith("https://example.com/media/tunnel?id=")
+
+
+def test_tunnel_links_use_the_request_without_api_url() -> None:
+    _, body = _resolve(_real_resolver({"twitter": FixedExtractor(PROXY_RESULT)}))
+    assert isinstance(body, TunnelResponse)
+    assert body.url.startswith("http://testserver/tunnel?id=")
+
+
+@pytest.mark.parametrize("seconds", [90, 300])
+def test_tunnel_links_use_the_tunnel_lifespan(
+    monkeypatch: pytest.MonkeyPatch, seconds: int
+) -> None:
+    # cobalt: `new Date().getTime() + env.streamLifespan * 1000` (stream/manage.js
+    # line 25).
+    settings = _settings(monkeypatch, TUNNEL_LIFESPAN=str(seconds))
+    resolver = _real_resolver(
+        {"twitter": FixedExtractor(PROXY_RESULT)}, settings=settings
+    )
+    before = time.time_ns() // 1_000_000
+    _, body = _resolve(resolver)
+    after = time.time_ns() // 1_000_000
+    assert isinstance(body, TunnelResponse)
+    exp = int(parse_qs(urlsplit(body.url).query)["exp"][0])
+    assert before + seconds * 1000 <= exp <= after + seconds * 1000

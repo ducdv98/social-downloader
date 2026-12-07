@@ -12,7 +12,7 @@ BASE_ARGS: Final = ("-nostdin", "-loglevel", "-8")
 CHUNK_BYTES: Final = 64 * 1024
 KILL_GRACE_SECONDS: Final = 5.0
 
-MAX_FFMPEG_PROCESSES: Final = 4  # Phase 7 moves this to settings
+MAX_FFMPEG_PROCESSES: Final = 4
 SLOT_WAIT_SECONDS: Final = 5.0
 
 

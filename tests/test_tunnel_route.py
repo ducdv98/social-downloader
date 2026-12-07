@@ -27,7 +27,12 @@ from social_downloader.domain.action import AudioSettings, ProcessingType, Tunne
 from social_downloader.domain.store import Store
 from social_downloader.domain.tunnel import TunnelRecord
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
-from social_downloader.infra.ffmpeg import MAX_FFMPEG_PROCESSES, FfmpegSlots
+from social_downloader.infra.ffmpeg import (
+    FFMPEG_BINARY,
+    MAX_FFMPEG_PROCESSES,
+    SLOT_WAIT_SECONDS,
+    FfmpegSlots,
+)
 from social_downloader.infra.memory_store import MemoryStore
 from social_downloader.services.tunnel import create_tunnel
 
@@ -103,7 +108,8 @@ def test_each_startup_creates_new_ffmpeg_slots() -> None:
 
 
 def test_each_startup_creates_a_new_store_and_key() -> None:
-    # Until Phase 7 the key is random per start (open question 33).
+    # Without TUNNEL_HMAC_KEY the key is random per start, like cobalt's salt
+    # (security/secrets.js line 6). Fine for one worker; Phase 8 needs the variable.
     with TestClient(app):
         first_store, first_key = app.state.tunnel_store, app.state.hmac_key
     with TestClient(app):
@@ -324,7 +330,11 @@ def remux_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
     calls: list[TunnelRecord] = []
 
     async def fake_remux(
-        client: httpx.AsyncClient, record: TunnelRecord, *, slots: FfmpegSlots
+        client: httpx.AsyncClient,
+        record: TunnelRecord,
+        *,
+        slots: FfmpegSlots,
+        binary: str = FFMPEG_BINARY,
     ) -> Response:
         calls.append(record)
         return Response(status_code=200, content=b"remuxed")
@@ -358,7 +368,11 @@ def audio_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
     calls: list[TunnelRecord] = []
 
     async def fake_convert_audio(
-        client: httpx.AsyncClient, record: TunnelRecord, *, slots: FfmpegSlots
+        client: httpx.AsyncClient,
+        record: TunnelRecord,
+        *,
+        slots: FfmpegSlots,
+        binary: str = FFMPEG_BINARY,
     ) -> Response:
         calls.append(record)
         return Response(status_code=200, content=b"converted")
@@ -416,7 +430,11 @@ def gif_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
     calls: list[TunnelRecord] = []
 
     async def fake_convert_gif(
-        client: httpx.AsyncClient, record: TunnelRecord, *, slots: FfmpegSlots
+        client: httpx.AsyncClient,
+        record: TunnelRecord,
+        *,
+        slots: FfmpegSlots,
+        binary: str = FFMPEG_BINARY,
     ) -> Response:
         calls.append(record)
         return Response(status_code=200, content=b"gif bytes")
@@ -528,7 +546,11 @@ def test_ffmpeg_routes_get_the_lifespan_slots(
     seen: list[FfmpegSlots] = []
 
     async def fake(
-        client: httpx.AsyncClient, record: TunnelRecord, *, slots: FfmpegSlots
+        client: httpx.AsyncClient,
+        record: TunnelRecord,
+        *,
+        slots: FfmpegSlots,
+        binary: str = FFMPEG_BINARY,
     ) -> Response:
         seen.append(slots)
         return Response(status_code=200)
@@ -555,3 +577,118 @@ def test_proxy_ignores_the_ffmpeg_cap(client: TestClient) -> None:
     finally:
         for _ in range(MAX_FFMPEG_PROCESSES):
             slots.release()
+
+
+# --- settings (Phase 7, item 1) -------------------------------------------------------
+
+HMAC_KEY_VALUE = "a-shared-tunnel-key-for-every-worker"  # 36 bytes
+
+
+def test_lifespan_uses_the_hmac_key_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TUNNEL_HMAC_KEY", HMAC_KEY_VALUE)
+    with TestClient(app):
+        assert app.state.hmac_key == HMAC_KEY_VALUE.encode()
+
+
+def test_every_startup_gets_the_same_key_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # This is what open question 33 asks for: a restart, or a second worker,
+    # signs with the same key.
+    monkeypatch.setenv("TUNNEL_HMAC_KEY", HMAC_KEY_VALUE)
+    with TestClient(app):
+        first = app.state.hmac_key
+    with TestClient(app):
+        second = app.state.hmac_key
+    assert first == second
+
+
+def test_a_link_from_one_start_passes_the_signature_check_after_a_restart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # verify_tunnel checks the signature (401) before it looks in the store (404).
+    # The new start has a new, empty MemoryStore, so the record is gone either
+    # way. With the same key the link gets as far as the store: 404, not 401.
+    # Phase 8's shared Redis store will turn that 404 into a working link.
+    monkeypatch.setenv("TUNNEL_HMAC_KEY", HMAC_KEY_VALUE)
+    with TestClient(app):
+        url = _tunnel()
+    with TestClient(app) as c:
+        assert c.get(url).status_code == 404
+
+
+def test_without_the_variable_a_restart_rejects_old_links() -> None:
+    # The same scenario with random keys: the signature check fails first.
+    with TestClient(app):
+        url = _tunnel()
+    with TestClient(app) as c:
+        assert c.get(url).status_code == 401
+
+
+@pytest.mark.parametrize("limit", [1, 16])
+def test_lifespan_sizes_the_ffmpeg_pool_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    created: list[int] = []
+
+    class SpySlots(FfmpegSlots):
+        def __init__(
+            self,
+            limit: int = MAX_FFMPEG_PROCESSES,
+            *,
+            wait_seconds: float = SLOT_WAIT_SECONDS,
+        ) -> None:
+            created.append(limit)
+            super().__init__(limit, wait_seconds=wait_seconds)
+
+    monkeypatch.setattr(app_module, "FfmpegSlots", SpySlots)
+    monkeypatch.setenv("MAX_FFMPEG_PROCESSES", str(limit))
+    with TestClient(app):
+        pass
+    assert created == [limit]
+
+
+@pytest.mark.parametrize(
+    ("name", "record"),
+    [
+        pytest.param("remux", _ffmpeg_record("remux", (CDN,)), id="remux"),
+        pytest.param("convert_audio", _AUDIO_RECORD, id="audio"),
+        pytest.param("convert_gif", _GIF_RECORD, id="gif"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("variable", "expected"),
+    [
+        pytest.param(None, FFMPEG_BINARY, id="default"),
+        pytest.param("/opt/ffmpeg/bin/ffmpeg", "/opt/ffmpeg/bin/ffmpeg", id="set"),
+    ],
+)
+def test_ffmpeg_routes_get_the_binary_from_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    record: TunnelRecord,
+    variable: str | None,
+    expected: str,
+) -> None:
+    seen: list[str] = []
+
+    async def fake(
+        client: httpx.AsyncClient,
+        record: TunnelRecord,
+        *,
+        slots: FfmpegSlots,
+        binary: str = "not passed by the route",
+    ) -> Response:
+        seen.append(binary)
+        return Response(status_code=200)
+
+    monkeypatch.setattr(app_module, name, fake)
+    if variable is not None:
+        monkeypatch.setenv("FFMPEG_BINARY", variable)
+    with TestClient(app) as c:
+        c.get(_tunnel(record=record))
+    # The default row also proves the route passes binary= itself: the fake's
+    # own default would show up here otherwise.
+    assert seen == [expected]

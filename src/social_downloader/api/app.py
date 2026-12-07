@@ -27,6 +27,7 @@ from social_downloader.api.schemas import (
     ResponseModel,
     TunnelResponse,
 )
+from social_downloader.api.settings import Settings
 from social_downloader.api.tunnel import convert_audio, convert_gif, proxy, remux
 from social_downloader.domain.action import (
     DecideOptions,
@@ -119,11 +120,19 @@ def get_ffmpeg_slots(request: Request) -> FfmpegSlots:
     return slots
 
 
+def get_settings(request: Request) -> Settings:
+    settings = getattr(request.app.state, "settings", None)
+    if not isinstance(settings, Settings):
+        raise RuntimeError("No settings in app.state: did the lifespan run?")
+    return settings
+
+
 def get_resolver(
     extractors: Annotated[Mapping[str, Extractor], Depends(get_extractors)],
     http_request: Request,
     store: Annotated[Store, Depends(get_tunnel_store)],
     hmac_key: Annotated[bytes, Depends(get_hmac_key)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> Resolver:
     async def resolver(
         request: ApiRequest, extracted: Extracted
@@ -170,8 +179,11 @@ def get_resolver(
                 record,
                 store=store,
                 hmac_key=hmac_key,
-                base_url=str(http_request.base_url),
+                base_url=str(settings.api_url)
+                if settings.api_url is not None
+                else str(http_request.base_url),
                 now_ms=_now_ms(),
+                lifespan_seconds=settings.tunnel_lifespan,
             )
             return 200, TunnelResponse(url=url, filename=plan.filename)
         return error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
@@ -179,25 +191,24 @@ def get_resolver(
     return resolver
 
 
-_INSTANCE_INFO = InstanceInfoResponse(
-    cobalt=CobaltInfo(
-        version=metadata.version("social-downloader"),
-        url="",
-        start_time=str(time.time_ns() // 1_000_000),
-        services=list(SERVICES),
-    ),
-    git=GitInfo(),
-)
+_VERSION = metadata.version("social-downloader")
+_START_TIME = str(time.time_ns() // 1_000_000)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    settings = Settings()
     async with create_http_client() as client:
+        app.state.settings = settings
         app.state.http_client = client
         app.state.extractors = build_registry(client)
         app.state.tunnel_store = MemoryStore()
-        app.state.hmac_key = secrets.token_bytes(HMAC_KEY_MIN_BYTES)
-        app.state.ffmpeg_slots = FfmpegSlots()
+        app.state.hmac_key = (
+            settings.tunnel_hmac_key.get_secret_value().encode()
+            if settings.tunnel_hmac_key is not None
+            else secrets.token_bytes(HMAC_KEY_MIN_BYTES)
+        )
+        app.state.ffmpeg_slots = FfmpegSlots(settings.max_ffmpeg_processes)
         yield
 
 
@@ -245,11 +256,15 @@ async def _generic_exception_handler(request: Request, exc: Exception) -> JSONRe
 
 @app.post("/")
 async def process(
-    request: ApiRequest, resolver: Annotated[Resolver, Depends(get_resolver)]
+    request: ApiRequest,
+    resolver: Annotated[Resolver, Depends(get_resolver)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> JSONResponse:
     try:
         normalized_url = normalize_url(request.url)
-        extracted_result = extract(normalized_url)
+        extracted_result = extract(
+            normalized_url, enabled_services=settings.enabled_services
+        )
 
     except ValueError:
         return _json(*error_response(ErrorCode.LINK_INVALID))
@@ -267,6 +282,7 @@ async def tunnel(
     store: Annotated[Store, Depends(get_tunnel_store)],
     hmac_key: Annotated[bytes, Depends(get_hmac_key)],
     slots: Annotated[FfmpegSlots, Depends(get_ffmpeg_slots)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> Response:
     query = dict(request.query_params)
     if has_valid_shape(query) and query.get("p"):
@@ -281,15 +297,34 @@ async def tunnel(
         case "proxy":
             return await proxy(client, result, request.headers.get("range"))
         case "merge" | "remux" | "mute":
-            return await remux(client, result, slots=slots)
+            return await remux(
+                client, result, slots=slots, binary=settings.ffmpeg_binary
+            )
         case "audio":
-            return await convert_audio(client, result, slots=slots)
+            return await convert_audio(
+                client, result, slots=slots, binary=settings.ffmpeg_binary
+            )
         case "gif":
-            return await convert_gif(client, result, slots=slots)
+            return await convert_gif(
+                client, result, slots=slots, binary=settings.ffmpeg_binary
+            )
         case _:
             assert_never(result.plan.processing)
 
 
 @app.get("/")
-async def instance_info() -> JSONResponse:
-    return _json(200, _INSTANCE_INFO)
+async def instance_info(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> JSONResponse:
+    return _json(
+        200,
+        InstanceInfoResponse(
+            cobalt=CobaltInfo(
+                version=_VERSION,
+                start_time=_START_TIME,
+                url=str(settings.api_url) if settings.api_url is not None else "",
+                services=[key for key in SERVICES if key in settings.enabled_services],
+            ),
+            git=GitInfo(),
+        ),
+    )
