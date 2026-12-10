@@ -3,6 +3,7 @@ from enum import StrEnum
 from typing import Any
 
 from social_downloader.api.schemas import ErrorContext, ErrorInfo, ErrorResponse
+from social_downloader.domain.apikey import AuthErrorCode
 from social_downloader.domain.errors import ErrorCode
 
 _PREFIX = "error.api."
@@ -20,7 +21,8 @@ class ApiErrorCode(StrEnum):
 
 
 def error_response(
-    code: ApiErrorCode | ErrorCode, context: Mapping[str, str] | None = None
+    code: ApiErrorCode | ErrorCode | AuthErrorCode,
+    context: Mapping[str, str] | None = None,
 ) -> tuple[int, ErrorResponse]:
     response_code = f"{_PREFIX}{code}"
     response_context: ErrorContext | None = None

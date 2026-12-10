@@ -103,7 +103,7 @@ Take one step per session. Tick boxes as you go.
 
 - [x] Settings from environment variables (disabled services, API URL, tunnel lifespan, ffmpeg cap and binary, HMAC key; ADR 0018; duration limit deferred, see open question 47)
 - [x] Rate limiting per IP (IPv6 grouped by /56; `POST /` and `GET /tunnel`, memory store per process until Phase 8; ADR 0019)
-- [ ] API-key auth with per-key limits
+- [x] API-key auth with per-key limits (key file from `API_KEY_URL` reloaded every 900 s, `API_AUTH_REQUIRED`, per-key limit, IPs, User-Agents and services; ADR 0020)
 - [ ] Optional session JWT
 - [ ] structlog JSON logs, a `/health` endpoint, Prometheus metrics
 

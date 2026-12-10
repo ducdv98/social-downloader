@@ -1,6 +1,14 @@
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import HttpUrl, PositiveInt, SecretStr, StringConstraints, field_validator
+from pydantic import (
+    AnyUrl,
+    HttpUrl,
+    PositiveInt,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from social_downloader.domain.ratelimit import (
@@ -30,6 +38,9 @@ class Settings(BaseSettings):
     tunnel_ratelimit_window: PositiveInt = TUNNEL_RATELIMIT_WINDOW_SECONDS
     tunnel_ratelimit_max: PositiveInt = TUNNEL_RATELIMIT_MAX
 
+    api_key_url: AnyUrl | None = None  # env: API_KEY_URL
+    api_auth_required: bool = False  # env: API_AUTH_REQUIRED
+
     @field_validator("disabled_services", mode="before")
     @classmethod
     def _split_service(cls, value: object) -> object:
@@ -58,3 +69,16 @@ class Settings(BaseSettings):
     @property
     def enabled_services(self) -> frozenset[str]:
         return frozenset(SERVICES) - self.disabled_services
+
+    @field_validator("api_key_url", mode="after")
+    @classmethod
+    def _file_or_http(cls, value: AnyUrl | None) -> AnyUrl | None:
+        if value is not None and value.scheme not in ("file", "http", "https"):
+            raise ValueError("must be a file://, http:// or https:// URL")
+        return value
+
+    @model_validator(mode="after")
+    def _auth_need_keys(self) -> Self:
+        if self.api_auth_required and self.api_key_url is None:
+            raise ValueError("API_AUTH_REQUIRED needs API_KEY_URL")
+        return self

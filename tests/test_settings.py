@@ -319,6 +319,114 @@ def test_repr_and_str_hide_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
     assert LONG_KEY not in str(settings)
 
 
+# --- API_KEY_URL and API_AUTH_REQUIRED (Phase 7, item 3c-1) ---------------------
+#
+# cobalt: core/env.js lines 110-111.
+#   apiKeyURL: env.API_KEY_URL && new URL(env.API_KEY_URL),
+#   authRequired: env.API_AUTH_REQUIRED === '1',
+
+
+def test_api_keys_are_off_by_default() -> None:
+    settings = Settings()
+    assert settings.api_key_url is None
+    assert settings.api_auth_required is False
+
+
+# (raw value). The key file can live on disk (file://) or on a web server.
+API_KEY_URL_CASES = [
+    pytest.param("file:///etc/cobalt/keys.json", id="file"),
+    pytest.param("file:///srv/my%20keys.json", id="file with an escaped space"),
+    pytest.param("https://keys.example.com/keys.json", id="https"),
+    pytest.param("http://keys.internal:8080/keys.json", id="http with a port"),
+]
+
+
+@pytest.mark.parametrize("raw", API_KEY_URL_CASES)
+def test_reads_the_key_url(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    monkeypatch.setenv("API_KEY_URL", raw)
+    assert str(Settings().api_key_url) == raw
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        # AnyUrl alone accepts any scheme; the field validator narrows it.
+        pytest.param("ftp://keys.example.com/keys.json", id="ftp"),
+        pytest.param("redis://localhost:6379/0", id="redis"),
+        # new URL() in cobalt throws on these too.
+        pytest.param("/etc/cobalt/keys.json", id="a bare path"),
+        pytest.param("keys.json", id="a bare file name"),
+        pytest.param("", id="empty"),
+    ],
+)
+def test_rejects_a_bad_key_url(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    monkeypatch.setenv("API_KEY_URL", raw)
+    with pytest.raises(ValidationError, match="api_key_url"):
+        Settings()
+
+
+def test_a_bad_scheme_names_the_allowed_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("API_KEY_URL", "ftp://keys.example.com/keys.json")
+    with pytest.raises(ValidationError, match=r"file://, http:// or https://"):
+        Settings()
+
+
+# (raw value, parsed value). cobalt only accepts "1"; pydantic's bool also reads
+# the usual spellings (a small deviation, see the 3c spec).
+AUTH_REQUIRED_CASES = [
+    pytest.param("1", True, id="1"),
+    pytest.param("true", True, id="true"),
+    pytest.param("0", False, id="0"),
+    pytest.param("false", False, id="false"),
+]
+
+
+@pytest.mark.parametrize(("raw", "expected"), AUTH_REQUIRED_CASES)
+def test_reads_auth_required(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: bool
+) -> None:
+    monkeypatch.setenv("API_KEY_URL", "file:///etc/cobalt/keys.json")
+    monkeypatch.setenv("API_AUTH_REQUIRED", raw)
+    assert Settings().api_auth_required is expected
+
+
+@pytest.mark.parametrize("raw", ["maybe", "2", ""])
+def test_rejects_a_bad_auth_required(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    # cobalt reads every one of these as "not required" without a word.
+    monkeypatch.setenv("API_KEY_URL", "file:///etc/cobalt/keys.json")
+    monkeypatch.setenv("API_AUTH_REQUIRED", raw)
+    with pytest.raises(ValidationError, match="api_auth_required"):
+        Settings()
+
+
+def test_auth_required_without_a_key_url_stops_the_startup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # cobalt ignores API_AUTH_REQUIRED when API_KEY_URL is missing
+    # (core/api.js:136, `if (!env.apiKeyURL) return next()`), so the operator
+    # believes the API is locked while it is open. The model validator refuses.
+    monkeypatch.setenv("API_AUTH_REQUIRED", "1")
+    with pytest.raises(ValidationError, match="API_AUTH_REQUIRED needs API_KEY_URL"):
+        Settings()
+
+
+def test_auth_not_required_without_a_key_url_is_fine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("API_AUTH_REQUIRED", "0")
+    assert Settings().api_auth_required is False
+
+
+def test_a_key_url_without_auth_required_is_fine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Keys are optional: a request without a key still gets the normal limits (3d).
+    monkeypatch.setenv("API_KEY_URL", "https://keys.example.com/keys.json")
+    settings = Settings()
+    assert settings.api_key_url is not None
+    assert settings.api_auth_required is False
+
+
 # --- the model is frozen ----------------------------------------------------------
 
 

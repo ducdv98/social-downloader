@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import re
 import secrets
 import time
@@ -20,8 +22,8 @@ from social_downloader.api.errors import (
 )
 from social_downloader.api.ratelimit import (
     RATE_SALT_BYTES,
-    client_group,
     rate_limit_headers,
+    rate_subject,
     rule_for,
 )
 from social_downloader.api.schemas import (
@@ -45,6 +47,13 @@ from social_downloader.domain.action import (
     TunnelPlan,
     decide,
 )
+from social_downloader.domain.apikey import (
+    NO_KEY_ERRORS,
+    ApiKey,
+    AuthErrorCode,
+    authorize,
+    services_for_key,
+)
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor
 from social_downloader.domain.ratelimit import (
@@ -61,6 +70,11 @@ from social_downloader.extractors.registry import build_registry
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
 from social_downloader.infra.ffmpeg import FfmpegSlots
 from social_downloader.infra.http import create_http_client
+from social_downloader.infra.key_source import (
+    KEY_RELOAD_INTERVAL_SECONDS,
+    load_keys,
+    reload_keys_forever,
+)
 from social_downloader.infra.memory_ratelimit import MemoryRateLimitStore
 from social_downloader.infra.memory_store import MemoryStore
 from social_downloader.services.resolve import resolve
@@ -166,6 +180,18 @@ def get_settings(request: Request) -> Settings:
     return settings
 
 
+def get_api_keys(request: Request) -> Mapping[str, ApiKey]:
+    api_keys = getattr(request.app.state, "api_keys", None)
+    if not isinstance(api_keys, Mapping):
+        raise RuntimeError("No API keys in app.state: did the lifespan run?")
+    return api_keys
+
+
+def request_api_key(request: Request) -> ApiKey | None:
+    api_key = getattr(request.state, "api_key", None)
+    return api_key if isinstance(api_key, ApiKey) else None
+
+
 def get_resolver(
     extractors: Annotated[Mapping[str, Extractor], Depends(get_extractors)],
     http_request: Request,
@@ -250,7 +276,33 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         app.state.ffmpeg_slots = FfmpegSlots(settings.max_ffmpeg_processes)
         app.state.rate_limit_store = MemoryRateLimitStore()
         app.state.rate_salt = secrets.token_bytes(RATE_SALT_BYTES)
-        yield
+
+        reload_task: asyncio.Task[None] | None = None
+        if settings.api_key_url is not None:
+            url = str(settings.api_key_url)
+
+            async def load() -> Mapping[str, ApiKey]:
+                return await load_keys(url, client, all_services=frozenset(SERVICES))
+
+            def store(key: Mapping[str, ApiKey]) -> None:
+                app.state.api_keys = key
+
+            store(await load())
+
+            reload_task = asyncio.create_task(
+                reload_keys_forever(
+                    load,
+                    store,
+                    interval=KEY_RELOAD_INTERVAL_SECONDS,
+                )
+            )
+        try:
+            yield
+        finally:
+            if reload_task is not None:
+                reload_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await reload_task
 
 
 app = FastAPI(lifespan=lifespan)
@@ -261,12 +313,14 @@ async def _rate_limit(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
     settings = get_settings(request)
-    rule = rule_for(request.method, request.url.path, settings)
+    api_key = request_api_key(request)
+    rule = rule_for(request.method, request.url.path, settings, api_key=api_key)
     if rule is None:
         return await call_next(request)
 
     host = request.client.host if request.client else None
-    key = f"{rule.name}:{rate_key(client_group(host), salt=get_rate_salt(request))}"
+    subject = rate_subject(rule, host, api_key)
+    key = f"{rule.name}:{rate_key(subject, salt=get_rate_salt(request))}"
     hit = await get_rate_limit_store(request).hit(key, rule.window_seconds)
     decision = decide_ratelimit(hit, limit=rule.limit)
     headers = rate_limit_headers(decision, rule.window_seconds)
@@ -287,6 +341,33 @@ async def _rate_limit(
     response = await call_next(request)
     response.headers.update(headers)
     return response
+
+
+@app.middleware("http")
+async def _check_api_key(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    if request.method != "POST" or request.url.path != "/":
+        return await call_next(request)
+
+    settings = get_settings(request)
+    if settings.api_key_url is None:
+        return await call_next(request)
+
+    result = authorize(
+        request.headers.get("authorization"),
+        client_ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+        keys=get_api_keys(request),
+    )
+
+    if isinstance(result, AuthErrorCode):
+        if not settings.api_auth_required and result in NO_KEY_ERRORS:
+            return await call_next(request)
+        return _json(*error_response(result))
+
+    request.state.api_key = result
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -336,11 +417,15 @@ async def process(
     request: ApiRequest,
     resolver: Annotated[Resolver, Depends(get_resolver)],
     settings: Annotated[Settings, Depends(get_settings)],
+    api_key: Annotated[ApiKey | None, Depends(request_api_key)],
 ) -> JSONResponse:
     try:
         normalized_url = normalize_url(request.url)
         extracted_result = extract(
-            normalized_url, enabled_services=settings.enabled_services
+            normalized_url,
+            enabled_services=services_for_key(
+                api_key, default=settings.enabled_services
+            ),
         )
 
     except ValueError:

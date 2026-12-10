@@ -1,4 +1,5 @@
-"""The HTTP side of rate limiting (Phase 7, item 2c): api/ratelimit.py and the 429 body.
+"""The HTTP side of rate limiting (Phase 7, items 2c and 3d-2): api/ratelimit.py and
+the 429 body.
 
 cobalt sets up two limiters in api/src/core/api.js (lines 68-110):
 `apiLimiter` on POST / (RATELIMIT_WINDOW 60 s, RATELIMIT_MAX 20) and
@@ -17,9 +18,11 @@ from social_downloader.api.ratelimit import (
     RateLimitRule,
     client_group,
     rate_limit_headers,
+    rate_subject,
     rule_for,
 )
 from social_downloader.api.settings import Settings
+from social_downloader.domain.apikey import ApiKey, KeyLimit
 from social_downloader.domain.ratelimit import RateLimitDecision
 
 # Four different numbers, so a row that swaps two of them fails.
@@ -31,6 +34,8 @@ SETTINGS = Settings(
 )
 API_RULE = RateLimitRule(name="api", window_seconds=30, limit=5)
 TUNNEL_RULE = RateLimitRule(name="tunnel", window_seconds=90, limit=7)
+
+KEY = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 
 # --- constants ------------------------------------------------------------------------
@@ -72,13 +77,150 @@ RULE_CASES = [
 
 @pytest.mark.parametrize(("method", "path", "expected"), RULE_CASES)
 def test_rule_for(method: str, path: str, expected: RateLimitRule | None) -> None:
-    assert rule_for(method, path, SETTINGS) == expected
+    assert rule_for(method, path, SETTINGS, api_key=None) == expected
 
 
 def test_rule_for_reads_the_default_settings() -> None:
     settings = Settings()
-    assert rule_for("POST", "/", settings) == RateLimitRule("api", 60, 20)
-    assert rule_for("GET", "/tunnel", settings) == RateLimitRule("tunnel", 60, 40)
+    assert rule_for("POST", "/", settings, api_key=None) == RateLimitRule("api", 60, 20)
+    assert rule_for("GET", "/tunnel", settings, api_key=None) == RateLimitRule(
+        "tunnel", 60, 40
+    )
+
+
+def test_rule_for_needs_api_key_by_keyword() -> None:
+    # Keyword-only and no default: forgetting it in the middleware is a mypy error,
+    # and so is passing it by position. At runtime both raise TypeError.
+    with pytest.raises(TypeError):
+        rule_for("POST", "/", SETTINGS)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        rule_for("POST", "/", SETTINGS, None)  # type: ignore[call-arg]
+
+
+# --- rule_for with an API key (3d-2) ------------------------------------------------
+#
+# cobalt: `limit: (req) => req.rateLimitMax || env.rateLimitMax` (core/api.js:92).
+# The window is always the instance's: express-rate-limit's windowMs is not per
+# request. "unlimited" is Infinity in cobalt (api-keys.js:107-108), which never
+# blocks; we skip the limiter instead (option A, ADR 0020).
+
+# (the key's limit, expected rule for POST /)
+KEY_RULE_CASES = [
+    pytest.param(None, API_RULE, id="no limit field uses RATELIMIT_MAX"),
+    pytest.param(500, RateLimitRule("api", 30, 500), id="a bigger limit"),
+    pytest.param(2, RateLimitRule("api", 30, 2), id="a smaller limit"),
+    pytest.param(1, RateLimitRule("api", 30, 1), id="the smallest limit"),
+    # Equal to RATELIMIT_MAX: still the key's own number, nothing special.
+    pytest.param(5, RateLimitRule("api", 30, 5), id="same as the default"),
+    pytest.param("unlimited", None, id="unlimited is not limited"),
+]
+
+
+@pytest.mark.parametrize(("limit", "expected"), KEY_RULE_CASES)
+def test_rule_for_post_with_a_key(
+    limit: KeyLimit | None, expected: RateLimitRule | None
+) -> None:
+    api_key = ApiKey(key=KEY, limit=limit)
+    assert rule_for("POST", "/", SETTINGS, api_key=api_key) == expected
+
+
+@pytest.mark.parametrize("limit", [pytest.param(None, id="no limit"), 500, "unlimited"])
+def test_rule_for_tunnel_ignores_the_key(limit: KeyLimit | None) -> None:
+    # cobalt's apiTunnelLimiter has a fixed limit and never reads rateLimitMax.
+    api_key = ApiKey(key=KEY, limit=limit)
+    assert rule_for("GET", "/tunnel", SETTINGS, api_key=api_key) == TUNNEL_RULE
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("GET", "/"), ("PUT", "/"), ("POST", "/tunnel"), ("GET", "/nothing-here")],
+)
+def test_rule_for_a_key_never_limits_other_routes(method: str, path: str) -> None:
+    api_key = ApiKey(key=KEY, limit=500)
+    assert rule_for(method, path, SETTINGS, api_key=api_key) is None
+
+
+def test_rule_for_reads_the_default_max_with_a_key() -> None:
+    settings = Settings()
+    api_key = ApiKey(key=KEY)
+    assert rule_for("POST", "/", settings, api_key=api_key) == RateLimitRule(
+        "api", 60, 20
+    )
+
+
+def test_rule_for_reads_the_current_settings_for_a_key() -> None:
+    # The fallback is read from the settings given, not from a constant.
+    settings = Settings(ratelimit_max=9, ratelimit_window=11)
+    api_key = ApiKey(key=KEY)
+    assert rule_for("POST", "/", settings, api_key=api_key) == RateLimitRule(
+        "api", 11, 9
+    )
+
+
+def test_rule_for_ignores_the_other_key_fields() -> None:
+    # Only `limit` matters here; IPs, user agents and services are checked elsewhere.
+    api_key = ApiKey(
+        key=KEY,
+        name="me",
+        limit=50,
+        networks=(),
+        user_agents=(),
+        allowed_services=frozenset({"tiktok"}),
+    )
+    assert rule_for("POST", "/", SETTINGS, api_key=api_key) == RateLimitRule(
+        "api", 30, 50
+    )
+
+
+# --- rate_subject: what gets hashed into the counter name (3d-2) ---------------------
+#
+# cobalt: `keyGenerator: req => req.rateLimitKey || keyGenerator(req)` on POST /
+# (core/api.js:95), and `keyGenerator: req => keyGenerator(req)` on GET /tunnel
+# (line 105), which never reads the key.
+
+KEYED = ApiKey(key=KEY, limit=500)
+
+# (rule, host, api key, expected subject)
+SUBJECT_CASES = [
+    pytest.param(API_RULE, "1.2.3.4", None, "1.2.3.4", id="anonymous ipv4"),
+    pytest.param(
+        API_RULE, "2001:db8:0:1::1", None, "2001:db8::", id="anonymous ipv6 grouped"
+    ),
+    pytest.param(API_RULE, None, None, "unknown", id="anonymous without a client"),
+    pytest.param(API_RULE, "1.2.3.4", KEYED, KEY, id="a key replaces the ip"),
+    pytest.param(API_RULE, "5.6.7.8", KEYED, KEY, id="same key from another ip"),
+    pytest.param(API_RULE, None, KEYED, KEY, id="a key without a client"),
+    pytest.param(
+        API_RULE,
+        "1.2.3.4",
+        ApiKey(key=KEY),
+        KEY,
+        id="a key without a limit still has its own counter",
+    ),
+    pytest.param(TUNNEL_RULE, "1.2.3.4", None, "1.2.3.4", id="tunnel anonymous"),
+    pytest.param(TUNNEL_RULE, "1.2.3.4", KEYED, "1.2.3.4", id="tunnel ignores a key"),
+    pytest.param(
+        RateLimitRule("api", 60, 500),
+        "1.2.3.4",
+        KEYED,
+        KEY,
+        id="any api rule, not only API_RULE",
+    ),
+]
+
+
+@pytest.mark.parametrize(("rule", "host", "api_key", "expected"), SUBJECT_CASES)
+def test_rate_subject(
+    rule: RateLimitRule, host: str | None, api_key: ApiKey | None, expected: str
+) -> None:
+    assert rate_subject(rule, host, api_key) == expected
+
+
+def test_two_keys_have_two_subjects() -> None:
+    other = "11111111-2222-3333-4444-555555555555"
+    first = rate_subject(API_RULE, "1.2.3.4", ApiKey(key=KEY))
+    second = rate_subject(API_RULE, "1.2.3.4", ApiKey(key=other))
+    assert first != second
 
 
 # --- client_group: what gets hashed into the key --------------------------------------
