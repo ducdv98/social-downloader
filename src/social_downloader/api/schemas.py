@@ -159,3 +159,10 @@ class CobaltInfo(ResponseModel):
 class InstanceInfoResponse(ResponseModel):
     cobalt: CobaltInfo
     git: GitInfo
+
+
+# POST /session. cobalt answers res.json(jwt.generate(...)): exactly {token, exp},
+# with no "status" field. Not part of ApiResponse, which is only for POST /.
+class SessionResponse(ResponseModel):
+    token: str
+    exp: int  # seconds the client may use the token: the lifetime minus 2

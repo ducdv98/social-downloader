@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 import pytest
 
-# Every environment variable that api/settings.py reads (Phase 7, items 1, 2c, 3c).
+# Every environment variable that api/settings.py reads (Phase 7, items 1, 2c, 3c, 4b).
 SETTINGS_VARIABLES = (
     "API_KEY_URL",
     "API_AUTH_REQUIRED",
@@ -21,6 +21,13 @@ SETTINGS_VARIABLES = (
     "RATELIMIT_MAX",
     "TUNNEL_RATELIMIT_WINDOW",
     "TUNNEL_RATELIMIT_MAX",
+    "TURNSTILE_SITEKEY",
+    "TURNSTILE_SECRET",
+    "JWT_SECRET",
+    "JWT_EXPIRY",
+    "SESSION_RATELIMIT_WINDOW",
+    "SESSION_RATELIMIT_MAX",
+    "SESSION_RATELIMIT",  # cobalt's old name; we ignore it, and a test checks that
 )
 
 

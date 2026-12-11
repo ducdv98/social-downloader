@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 from typing import Annotated, Self
 
 from pydantic import (
@@ -14,13 +15,24 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from social_downloader.domain.ratelimit import (
     RATELIMIT_MAX,
     RATELIMIT_WINDOW_SECONDS,
+    SESSION_RATELIMIT_MAX,
+    SESSION_RATELIMIT_WINDOW_SECONDS,
     TUNNEL_RATELIMIT_MAX,
     TUNNEL_RATELIMIT_WINDOW_SECONDS,
 )
+from social_downloader.domain.session import JWT_LIFETIME_SECONDS, JWT_SECRET_MIN_LENGTH
 from social_downloader.domain.url import SERVICES
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
 from social_downloader.infra.ffmpeg import FFMPEG_BINARY, MAX_FFMPEG_PROCESSES
 from social_downloader.services.tunnel import TUNNEL_LIFESPAN_SECONDS
+
+
+@dataclass(frozen=True)
+class SessionSettings:
+    turnstile_sitekey: str
+    turnstile_secret: str = field(repr=False)
+    jwt_secret: bytes = field(repr=False)
+    jwt_expiry: int
 
 
 class Settings(BaseSettings):
@@ -40,6 +52,13 @@ class Settings(BaseSettings):
 
     api_key_url: AnyUrl | None = None  # env: API_KEY_URL
     api_auth_required: bool = False  # env: API_AUTH_REQUIRED
+
+    turnstile_sitekey: str | None = None  # env: TURNSTILE_SITEKEY
+    turnstile_secret: SecretStr | None = None  # env: TURNSTILE_SECRET
+    jwt_secret: SecretStr | None = None  # env: JWT_SECRET
+    jwt_expiry: PositiveInt = JWT_LIFETIME_SECONDS  # env: JWT_EXPIRY
+    session_ratelimit_window: PositiveInt = SESSION_RATELIMIT_WINDOW_SECONDS
+    session_ratelimit_max: PositiveInt = SESSION_RATELIMIT_MAX
 
     @field_validator("disabled_services", mode="before")
     @classmethod
@@ -82,3 +101,52 @@ class Settings(BaseSettings):
         if self.api_auth_required and self.api_key_url is None:
             raise ValueError("API_AUTH_REQUIRED needs API_KEY_URL")
         return self
+
+    @field_validator(
+        "turnstile_sitekey", "turnstile_secret", "jwt_secret", mode="before"
+    )
+    @classmethod
+    def _empty_is_unset(cls, value: object) -> object:
+        # cobalt treats "" as unset (JS falsy), e.g. `JWT_SECRET=` in a .env file.
+        return None if value == "" else value
+
+    @field_validator("jwt_secret", mode="after")
+    @classmethod
+    def _jwt_secret_long_enough(cls, value: SecretStr | None) -> SecretStr | None:
+        # Characters, like cobalt's `env.jwtSecret.length < 16` (env.js:139).
+        if value is not None and len(value.get_secret_value()) < JWT_SECRET_MIN_LENGTH:
+            raise ValueError(f"must be at least {JWT_SECRET_MIN_LENGTH} characters")
+        return value
+
+    @model_validator(mode="after")
+    def _session_all_or_nothing(self) -> Self:
+        # cobalt silently stays off when only some are set; we stop (ADR 0021).
+        present = [
+            value is not None
+            for value in (
+                self.turnstile_sitekey,
+                self.turnstile_secret,
+                self.jwt_secret,
+            )
+        ]
+        if any(present) and not all(present):
+            raise ValueError(
+                "TURNSTILE_SITEKEY, TURNSTILE_SECRET and JWT_SECRET"
+                " must be set together"
+            )
+        return self
+
+    @property
+    def session(self) -> SessionSettings | None:
+        if (
+            self.turnstile_sitekey is None
+            or self.turnstile_secret is None
+            or self.jwt_secret is None
+        ):
+            return None
+        return SessionSettings(
+            turnstile_sitekey=self.turnstile_sitekey,
+            turnstile_secret=self.turnstile_secret.get_secret_value(),
+            jwt_secret=self.jwt_secret.get_secret_value().encode(),
+            jwt_expiry=self.jwt_expiry,
+        )

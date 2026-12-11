@@ -9,6 +9,7 @@ tests/conftest.py clears every settings variable before each test, and
 monkeypatch.setenv puts one back for the length of a test.
 """
 
+from dataclasses import FrozenInstanceError
 from typing import Annotated
 
 import pytest
@@ -17,13 +18,16 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 
 from social_downloader.api.app import app, get_settings, lifespan
-from social_downloader.api.settings import Settings
+from social_downloader.api.settings import SessionSettings, Settings
 from social_downloader.domain.ratelimit import (
     RATELIMIT_MAX,
     RATELIMIT_WINDOW_SECONDS,
+    SESSION_RATELIMIT_MAX,
+    SESSION_RATELIMIT_WINDOW_SECONDS,
     TUNNEL_RATELIMIT_MAX,
     TUNNEL_RATELIMIT_WINDOW_SECONDS,
 )
+from social_downloader.domain.session import JWT_LIFETIME_SECONDS, JWT_SECRET_MIN_LENGTH
 from social_downloader.domain.url import SERVICES
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
 from social_downloader.infra.ffmpeg import FFMPEG_BINARY, MAX_FFMPEG_PROCESSES
@@ -500,3 +504,328 @@ def test_dependency_without_lifespan_fails_loudly(state_value: object | None) ->
     bare.get("/probe")(_probe)
     with pytest.raises(RuntimeError, match="lifespan"):
         TestClient(bare).get("/probe")
+
+
+# --- sessions: TURNSTILE_*, JWT_*, SESSION_RATELIMIT_* (Phase 7, item 4b) -----------
+#
+# cobalt: core/env.js lines 81-87 and 101-107, and validateEnvs line 139.
+#   sessionRateLimitWindow: ... || 60,  sessionRateLimit: ... || 10,
+#   turnstileSitekey: env.TURNSTILE_SITEKEY, turnstileSecret: env.TURNSTILE_SECRET,
+#   jwtSecret: env.JWT_SECRET, jwtLifetime: env.JWT_EXPIRY || 120,
+#   sessionEnabled: env.TURNSTILE_SITEKEY && env.TURNSTILE_SECRET && env.JWT_SECRET,
+#
+# Our deviations (ADR 0021, 4b): one or two of the three set stops the startup
+# (cobalt silently stays off); JWT_EXPIRY is a number (cobalt's string makes
+# `now + "120"` a string, so its tokens never expire); SESSION_RATELIMIT, cobalt's
+# old name, is not read.
+
+# Cloudflare's documented test keys: this sitekey and secret always pass.
+SITEKEY = "1x00000000000000000000AA"
+TURNSTILE_SECRET = "1x0000000000000000000000000000000AA"
+JWT_SECRET = "0123456789abcdef-test-secret"  # 28 characters
+
+SESSION_VARIABLES = {
+    "TURNSTILE_SITEKEY": SITEKEY,
+    "TURNSTILE_SECRET": TURNSTILE_SECRET,
+    "JWT_SECRET": JWT_SECRET,
+}
+
+
+def _set_all(monkeypatch: pytest.MonkeyPatch, **overrides: str) -> None:
+    for name, value in {**SESSION_VARIABLES, **overrides}.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_sessions_are_off_by_default() -> None:
+    settings = Settings()
+    assert settings.turnstile_sitekey is None
+    assert settings.turnstile_secret is None
+    assert settings.jwt_secret is None
+    assert settings.session is None
+
+
+def test_session_defaults_come_from_the_constants() -> None:
+    settings = Settings()
+    assert settings.jwt_expiry == JWT_LIFETIME_SECONDS
+    assert settings.session_ratelimit_window == SESSION_RATELIMIT_WINDOW_SECONDS
+    assert settings.session_ratelimit_max == SESSION_RATELIMIT_MAX
+
+
+def test_session_default_values() -> None:
+    settings = Settings()
+    assert (settings.jwt_expiry, settings.session_ratelimit_window) == (120, 60)
+    assert settings.session_ratelimit_max == 10
+
+
+# (variable, raw value, Settings attribute, expected value)
+SESSION_READ_CASES = [
+    pytest.param("JWT_EXPIRY", "300", "jwt_expiry", 300, id="jwt expiry"),
+    pytest.param("JWT_EXPIRY", "1", "jwt_expiry", 1, id="smallest jwt expiry"),
+    pytest.param(
+        "SESSION_RATELIMIT_WINDOW",
+        "30",
+        "session_ratelimit_window",
+        30,
+        id="session window",
+    ),
+    pytest.param(
+        "SESSION_RATELIMIT_MAX", "5", "session_ratelimit_max", 5, id="session max"
+    ),
+    # Each of the three is readable on its own as long as the others are set too,
+    # so these rows set all three (see _set_all) and check one.
+    pytest.param(
+        "TURNSTILE_SITEKEY", SITEKEY, "turnstile_sitekey", SITEKEY, id="sitekey"
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("variable", "raw", "attribute", "expected"), SESSION_READ_CASES
+)
+def test_reads_a_session_variable(
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    raw: str,
+    attribute: str,
+    expected: object,
+) -> None:
+    _set_all(monkeypatch)
+    monkeypatch.setenv(variable, raw)
+    assert getattr(Settings(), attribute) == expected
+
+
+def test_jwt_expiry_is_an_int_not_a_string(monkeypatch: pytest.MonkeyPatch) -> None:
+    # cobalt's `env.JWT_EXPIRY || 120` keeps the string "300", and
+    # `Math.floor(...) + "300"` joins the two as text.
+    monkeypatch.setenv("JWT_EXPIRY", "300")
+    assert type(Settings().jwt_expiry) is int
+
+
+SESSION_BAD_NUMBER_CASES = [
+    pytest.param(variable, raw, id=f"{variable}={raw!r}")
+    for variable in ("JWT_EXPIRY", "SESSION_RATELIMIT_WINDOW", "SESSION_RATELIMIT_MAX")
+    for raw in ("0", "-1", "abc", "1.5", "")
+]
+
+
+@pytest.mark.parametrize(("variable", "raw"), SESSION_BAD_NUMBER_CASES)
+def test_rejects_a_session_number_that_is_not_a_positive_int(
+    monkeypatch: pytest.MonkeyPatch, variable: str, raw: str
+) -> None:
+    monkeypatch.setenv(variable, raw)
+    with pytest.raises(ValidationError, match=variable.lower()):
+        Settings()
+
+
+def test_the_old_session_ratelimit_name_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # cobalt still reads SESSION_RATELIMIT "till next major due to an error in docs".
+    monkeypatch.setenv("SESSION_RATELIMIT", "3")
+    assert Settings().session_ratelimit_max == SESSION_RATELIMIT_MAX
+
+
+# --- the three session variables together ---------------------------------------
+
+
+def test_all_three_turn_sessions_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_all(monkeypatch, JWT_EXPIRY="300")
+    assert Settings().session == SessionSettings(
+        turnstile_sitekey=SITEKEY,
+        turnstile_secret=TURNSTILE_SECRET,
+        jwt_secret=JWT_SECRET.encode(),
+        jwt_expiry=300,
+    )
+
+
+def test_session_unwraps_the_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The fields stay SecretStr; only SessionSettings holds the plain values,
+    # as the types generate_token and verify_turnstile take.
+    _set_all(monkeypatch)
+    settings = Settings()
+    assert isinstance(settings.turnstile_secret, SecretStr)
+    assert isinstance(settings.jwt_secret, SecretStr)
+    session = settings.session
+    assert session is not None
+    assert type(session.turnstile_secret) is str
+    assert type(session.jwt_secret) is bytes
+
+
+def test_jwt_secret_is_utf8_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Node's createHmac with a string secret uses UTF-8.
+    _set_all(monkeypatch, JWT_SECRET="é" * JWT_SECRET_MIN_LENGTH)
+    session = Settings().session
+    assert session is not None
+    assert session.jwt_secret == ("é" * JWT_SECRET_MIN_LENGTH).encode("utf-8")
+
+
+def test_session_reads_the_current_expiry(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_all(monkeypatch)
+    session = Settings().session
+    assert session is not None
+    assert session.jwt_expiry == JWT_LIFETIME_SECONDS
+
+
+# Every way to set one or two of the three variables.
+PARTIAL_CASES = [
+    pytest.param(names, id=" + ".join(names))
+    for names in (
+        ("TURNSTILE_SITEKEY",),
+        ("TURNSTILE_SECRET",),
+        ("JWT_SECRET",),
+        ("TURNSTILE_SITEKEY", "TURNSTILE_SECRET"),
+        ("TURNSTILE_SITEKEY", "JWT_SECRET"),
+        ("TURNSTILE_SECRET", "JWT_SECRET"),
+    )
+]
+
+
+@pytest.mark.parametrize("names", PARTIAL_CASES)
+def test_one_or_two_of_the_three_stop_the_startup(
+    monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...]
+) -> None:
+    for name in names:
+        monkeypatch.setenv(name, SESSION_VARIABLES[name])
+    with pytest.raises(ValidationError, match="must be set together"):
+        Settings()
+
+
+@pytest.mark.parametrize("name", list(SESSION_VARIABLES))
+def test_an_empty_value_counts_as_unset(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # `JWT_SECRET=` in a .env file: cobalt treats "" as false. Here it is None, so
+    # with only this variable written the whole set is simply off.
+    monkeypatch.setenv(name, "")
+    settings = Settings()
+    assert getattr(settings, name.lower()) is None
+    assert settings.session is None
+
+
+def test_all_three_empty_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in SESSION_VARIABLES:
+        monkeypatch.setenv(name, "")
+    assert Settings().session is None
+
+
+@pytest.mark.parametrize("name", list(SESSION_VARIABLES))
+def test_two_set_and_one_empty_stop_the_startup(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    _set_all(monkeypatch, **{name: ""})
+    with pytest.raises(ValidationError, match="must be set together"):
+        Settings()
+
+
+def test_a_blank_value_is_not_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Only "" counts as unset; " " is a value (and a strange sitekey, but ours to
+    # pass on, not to judge).
+    _set_all(monkeypatch, TURNSTILE_SITEKEY=" ")
+    assert Settings().turnstile_sitekey == " "
+
+
+# --- JWT_SECRET length ----------------------------------------------------------
+
+
+def test_jwt_secret_of_exactly_the_minimum_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_all(monkeypatch, JWT_SECRET="s" * JWT_SECRET_MIN_LENGTH)
+    assert Settings().session is not None
+
+
+def test_rejects_a_jwt_secret_one_character_too_short(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_all(monkeypatch, JWT_SECRET="s" * (JWT_SECRET_MIN_LENGTH - 1))
+    with pytest.raises(ValidationError, match="16 characters"):
+        Settings()
+
+
+def test_jwt_secret_length_counts_characters_not_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 15 "é" are 30 bytes, but cobalt's .length counts 15: too short. This is the
+    # opposite of TUNNEL_HMAC_KEY, which counts bytes.
+    _set_all(monkeypatch, JWT_SECRET="é" * (JWT_SECRET_MIN_LENGTH - 1))
+    with pytest.raises(ValidationError, match="jwt_secret"):
+        Settings()
+
+
+def test_a_short_jwt_secret_alone_is_still_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # cobalt checks the length only when sessions are on. Here a short secret is
+    # a mistake on its own; its error is reported before the "set together" one.
+    monkeypatch.setenv("JWT_SECRET", "short")
+    with pytest.raises(ValidationError, match="jwt_secret"):
+        Settings()
+
+
+def test_the_error_does_not_show_the_jwt_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "fifteen-chars!!"  # one character too short
+    _set_all(monkeypatch, JWT_SECRET=secret)
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+    assert secret not in str(caught.value)
+    assert secret not in repr(caught.value)
+
+
+def test_the_together_error_does_not_show_the_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TURNSTILE_SECRET", TURNSTILE_SECRET)
+    monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+    for secret in (TURNSTILE_SECRET, JWT_SECRET):
+        assert secret not in str(caught.value)
+        assert secret not in repr(caught.value)
+
+
+# --- secrets stay out of repr ---------------------------------------------------
+
+
+def test_settings_repr_hides_the_session_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_all(monkeypatch)
+    settings = Settings()
+    for secret in (TURNSTILE_SECRET, JWT_SECRET):
+        assert secret not in repr(settings)
+        assert secret not in str(settings)
+
+
+def test_session_settings_repr_hides_the_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # field(repr=False): the dataclass repr leaves the two fields out. The sitekey
+    # is public (GET / will show it), so it may appear.
+    _set_all(monkeypatch)
+    session = Settings().session
+    assert session is not None
+    text = repr(session)
+    assert TURNSTILE_SECRET not in text
+    assert JWT_SECRET not in text
+    assert repr(JWT_SECRET.encode()) not in text
+    assert SITEKEY in text
+
+
+def test_session_settings_is_frozen() -> None:
+    session = SessionSettings(
+        turnstile_sitekey=SITEKEY,
+        turnstile_secret=TURNSTILE_SECRET,
+        jwt_secret=JWT_SECRET.encode(),
+        jwt_expiry=120,
+    )
+    with pytest.raises(FrozenInstanceError):
+        session.jwt_expiry = 5  # type: ignore[misc]
+
+
+def test_a_partial_session_stops_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
+    with pytest.raises(ValidationError, match="must be set together"):
+        with TestClient(app):
+            pass

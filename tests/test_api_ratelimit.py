@@ -1,5 +1,5 @@
-"""The HTTP side of rate limiting (Phase 7, items 2c and 3d-2): api/ratelimit.py and
-the 429 body.
+"""The HTTP side of rate limiting (Phase 7, items 2c, 3d-2 and 4b): api/ratelimit.py
+and the 429 body.
 
 cobalt sets up two limiters in api/src/core/api.js (lines 68-110):
 `apiLimiter` on POST / (RATELIMIT_WINDOW 60 s, RATELIMIT_MAX 20) and
@@ -25,15 +25,18 @@ from social_downloader.api.settings import Settings
 from social_downloader.domain.apikey import ApiKey, KeyLimit
 from social_downloader.domain.ratelimit import RateLimitDecision
 
-# Four different numbers, so a row that swaps two of them fails.
+# Six different numbers, so a row that swaps two of them fails.
 SETTINGS = Settings(
     ratelimit_window=30,
     ratelimit_max=5,
     tunnel_ratelimit_window=90,
     tunnel_ratelimit_max=7,
+    session_ratelimit_window=45,
+    session_ratelimit_max=3,
 )
 API_RULE = RateLimitRule(name="api", window_seconds=30, limit=5)
 TUNNEL_RULE = RateLimitRule(name="tunnel", window_seconds=90, limit=7)
+SESSION_RULE = RateLimitRule(name="session", window_seconds=45, limit=3)
 
 KEY = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
@@ -213,13 +216,13 @@ SUBJECT_CASES = [
 def test_rate_subject(
     rule: RateLimitRule, host: str | None, api_key: ApiKey | None, expected: str
 ) -> None:
-    assert rate_subject(rule, host, api_key) == expected
+    assert rate_subject(rule, host, api_key, session_token=None) == expected
 
 
 def test_two_keys_have_two_subjects() -> None:
     other = "11111111-2222-3333-4444-555555555555"
-    first = rate_subject(API_RULE, "1.2.3.4", ApiKey(key=KEY))
-    second = rate_subject(API_RULE, "1.2.3.4", ApiKey(key=other))
+    first = rate_subject(API_RULE, "1.2.3.4", ApiKey(key=KEY), session_token=None)
+    second = rate_subject(API_RULE, "1.2.3.4", ApiKey(key=other), session_token=None)
     assert first != second
 
 
@@ -339,3 +342,145 @@ def test_rate_exceeded_limit_is_a_number() -> None:
     _, body = rate_exceeded_response(60)
     dumped = body.model_dump(mode="json", exclude_none=True)
     assert type(dumped["error"]["context"]["limit"]) is int
+
+
+# --- the session rule (Phase 7, item 4b) ----------------------------------------------
+#
+# cobalt: `app.post("/session", sessionLimiter, ...)` (core/api.js line 207), with
+# SESSION_RATELIMIT_WINDOW 60 s and SESSION_RATELIMIT_MAX 10, keyed by the client's
+# hashed IP (the same keyGenerator as the tunnel). sessionLimiter runs before the
+# route checks env.sessionEnabled, so /session is counted even with sessions off.
+
+# (method, path, expected rule)
+SESSION_RULE_CASES = [
+    pytest.param("POST", "/session", SESSION_RULE, id="POST /session"),
+    pytest.param("GET", "/session", None, id="GET /session (405) is not limited"),
+    pytest.param("POST", "/session/", None, id="trailing slash is another path"),
+    pytest.param("POST", "/sessions", None, id="another path"),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "expected"), SESSION_RULE_CASES)
+def test_rule_for_session(
+    method: str, path: str, expected: RateLimitRule | None
+) -> None:
+    assert rule_for(method, path, SETTINGS, api_key=None) == expected
+
+
+def test_session_rule_applies_with_sessions_off() -> None:
+    # SETTINGS sets no TURNSTILE_* or JWT_SECRET.
+    assert SETTINGS.session is None
+    assert rule_for("POST", "/session", SETTINGS, api_key=None) == SESSION_RULE
+
+
+def test_session_rule_reads_the_default_settings() -> None:
+    rule = rule_for("POST", "/session", Settings(), api_key=None)
+    assert rule == RateLimitRule(name="session", window_seconds=60, limit=10)
+
+
+@pytest.mark.parametrize("limit", [pytest.param(None, id="no limit"), 500, "unlimited"])
+def test_session_rule_ignores_the_key(limit: KeyLimit | None) -> None:
+    # The key check runs on POST / only, so no key ever reaches /session; and if
+    # one did, a key's limit is for POST / (cobalt's req.rateLimitMax).
+    api_key = ApiKey(key=KEY) if limit is None else ApiKey(key=KEY, limit=limit)
+    assert rule_for("POST", "/session", SETTINGS, api_key=api_key) == SESSION_RULE
+
+
+# (host, api key, expected subject): the session counter is per IP group (/56).
+SESSION_SUBJECT_CASES = [
+    pytest.param("1.2.3.4", None, "1.2.3.4", id="ipv4"),
+    pytest.param("2001:db8:0:1::1", None, "2001:db8::", id="ipv6 grouped by /56"),
+    pytest.param("2001:db8:0:1::1", KEYED, "2001:db8::", id="a key changes nothing"),
+    pytest.param(None, None, "unknown", id="no client"),
+]
+
+
+@pytest.mark.parametrize(("host", "api_key", "expected"), SESSION_SUBJECT_CASES)
+def test_session_subject(
+    host: str | None, api_key: ApiKey | None, expected: str
+) -> None:
+    assert rate_subject(SESSION_RULE, host, api_key, session_token=None) == expected
+
+
+# --- client_group with another IPv6 prefix (4b) ---------------------------------------
+#
+# The session token binds to getIP(req, 32); the rate limit keeps /56. One function,
+# one keyword, so both use the same fallbacks for odd hosts.
+
+# (host, prefix, expected group)
+CLIENT_GROUP_PREFIX_CASES = [
+    pytest.param("2001:db8:abcd:12ff::1", 32, "2001:db8::", id="ipv6 /32"),
+    pytest.param("2001:db8:ffff:ffff::1", 32, "2001:db8::", id="same /32, far away"),
+    pytest.param("2001:db9::1", 32, "2001:db9::", id="next /32"),
+    pytest.param("2001:db8:abcd:12ff::1", 56, "2001:db8:abcd:1200::", id="ipv6 /56"),
+    pytest.param("1.2.3.4", 32, "1.2.3.4", id="ipv4 is never cut"),
+    pytest.param("::ffff:1.2.3.4", 32, "1.2.3.4", id="ipv4-mapped becomes ipv4"),
+    pytest.param("testclient", 32, "testclient", id="not an address"),
+    pytest.param(None, 32, "unknown", id="no client"),
+]
+
+
+@pytest.mark.parametrize(("host", "prefix", "expected"), CLIENT_GROUP_PREFIX_CASES)
+def test_client_group_with_a_prefix(
+    host: str | None, prefix: int, expected: str
+) -> None:
+    assert client_group(host, ipv6_prefix=prefix) == expected
+
+
+def test_client_group_default_prefix_is_still_56() -> None:
+    host = "2001:db8:abcd:12ff::1"
+    assert client_group(host) == client_group(host, ipv6_prefix=56)
+
+
+def test_client_group_prefix_is_keyword_only() -> None:
+    with pytest.raises(TypeError):
+        client_group("::1", 32)  # type: ignore[call-arg]
+
+
+# --- rate_subject with a session token (Phase 7, item 4c) ----------------------------
+#
+# cobalt: req.rateLimitKey = hashHmac(token, 'rate') (core/api.js:182), and
+# apiLimiter's keyGenerator uses it before the IP. The token is hashed with the rate
+# salt like every other subject, so the store never holds it.
+
+TOKEN = "header.payload.signature"
+
+# (rule, host, api key, session token, expected subject)
+TOKEN_SUBJECT_CASES = [
+    pytest.param(API_RULE, "1.2.3.4", None, TOKEN, TOKEN, id="a token replaces the ip"),
+    pytest.param(API_RULE, "5.6.7.8", None, TOKEN, TOKEN, id="same token, other ip"),
+    pytest.param(API_RULE, None, None, TOKEN, TOKEN, id="a token without a client"),
+    # The middleware never sets both (a key skips the session check); if it did,
+    # the key wins, like cobalt's `!env.sessionEnabled || req.rateLimitKey`.
+    pytest.param(API_RULE, "1.2.3.4", KEYED, TOKEN, KEY, id="a key wins over a token"),
+    pytest.param(
+        TUNNEL_RULE, "1.2.3.4", None, TOKEN, "1.2.3.4", id="tunnel ignores it"
+    ),
+    pytest.param(
+        SESSION_RULE, "1.2.3.4", None, TOKEN, "1.2.3.4", id="/session ignores it"
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("rule", "host", "api_key", "token", "expected"), TOKEN_SUBJECT_CASES
+)
+def test_rate_subject_with_a_session_token(
+    rule: RateLimitRule,
+    host: str | None,
+    api_key: ApiKey | None,
+    token: str,
+    expected: str,
+) -> None:
+    assert rate_subject(rule, host, api_key, session_token=token) == expected
+
+
+def test_two_tokens_have_two_subjects() -> None:
+    first = rate_subject(API_RULE, "1.2.3.4", None, session_token="a.b.c")
+    second = rate_subject(API_RULE, "1.2.3.4", None, session_token="a.b.d")
+    assert first != second
+
+
+def test_session_token_is_keyword_only() -> None:
+    with pytest.raises(TypeError):
+        rate_subject(API_RULE, "1.2.3.4", None, TOKEN)  # type: ignore[call-arg]

@@ -12,6 +12,10 @@ This is a **learning project**. The owner is learning Python by building it, and
   3. Why it is designed this way, and what cobalt does.
   4. Explain every new term (HLS, codec, ...) before it is used.
 - Then give an exact spec: file paths, full typed signatures, and the algorithm as numbered steps that say which values are inputs and which ones the function computes.
+- **Spec format (mandatory, no exceptions):**
+  - Every file that changes gets one code block headed with its path, showing the final layout of that file's changed parts: every class with all of its members in place (fields, validators, properties, methods), bodies as `...`. Existing parts that stay the same are shown as `...existing X...`.
+  - Prose never introduces a member. Prose only explains members already placed in a skeleton, and names them in full as `path::Class.member` or `path::function`.
+  - Before sending, check each member in the prose: can it be found in exactly one skeleton? If not, fix the spec before sending it.
 - **The owner writes the code.** Write code only when the owner explicitly asks. Boilerplate such as config files, CI or a Dockerfile is fine to write on request.
 - When reviewing: say what works, then for each bug show what goes wrong (a short trace), why, and the exact fix. Don't answer with a list of guiding questions. If the bug comes from a gap in my spec, say so.
 - Don't jump ahead of the current phase or step, and don't suggest scaffolding things the roadmap hasn't reached.

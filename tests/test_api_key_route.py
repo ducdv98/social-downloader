@@ -18,9 +18,10 @@ cobalt: core/api.js lines 135-160.
     });
 
 The middleware order is: proxy headers -> header and body check -> key check ->
-rate limit -> route, the same order as cobalt's (header check, key check,
-apiLimiter, express.json). We have no sessions yet, so only `!env.authRequired`
-forgives a missing key (ADR 0020).
+session check -> rate limit -> route, the same order as cobalt's (header check, key
+check, session check, apiLimiter, express.json). With sessions off, only
+`!env.authRequired` forgives a missing key (ADR 0020); with sessions on, see
+tests/test_session_auth.py.
 
 authorize() itself is tested row by row in tests/test_apikey.py. Here we only
 check that the middleware calls it with the right inputs and acts on the answer.
@@ -434,7 +435,12 @@ def test_middleware_order() -> None:
     names = [
         getattr(m.kwargs["dispatch"], "__name__", None) for m in app.user_middleware[1:]
     ]
-    assert names == ["_check_headers", "_check_api_key", "_rate_limit"]
+    assert names == [
+        "_check_headers",
+        "_check_api_key",
+        "_check_session",
+        "_rate_limit",
+    ]
 
 
 # --- the rate limiter never sees a rejected key --------------------------------------

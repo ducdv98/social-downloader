@@ -3,7 +3,7 @@ from typing import Final, Literal
 
 from social_downloader.api.settings import Settings
 from social_downloader.domain.apikey import ApiKey
-from social_downloader.domain.ratelimit import RateLimitDecision, group_ip
+from social_downloader.domain.ratelimit import IPV6_PREFIX, RateLimitDecision, group_ip
 
 RATE_SALT_BYTES: Final[int] = 64  # cobalt: rateSalt, 64 random bytes per start
 UNKNOWN_CLIENT: Final[str] = "unknown"
@@ -11,7 +11,7 @@ UNKNOWN_CLIENT: Final[str] = "unknown"
 
 @dataclass(frozen=True)
 class RateLimitRule:
-    name: Literal["api", "tunnel"]
+    name: Literal["api", "tunnel", "session"]
     window_seconds: int
     limit: int
 
@@ -37,13 +37,22 @@ def rule_for(
             window_seconds=settings.tunnel_ratelimit_window,
             limit=settings.tunnel_ratelimit_max,
         )
+
+    # cobalt's sessionLimiter runs before the route checks env.sessionEnabled, so
+    # /session is counted even when sessions are off.
+    if method == "POST" and path == "/session":
+        return RateLimitRule(
+            name="session",
+            window_seconds=settings.session_ratelimit_window,
+            limit=settings.session_ratelimit_max,
+        )
     return None
 
 
-def client_group(host: str | None) -> str:
+def client_group(host: str | None, *, ipv6_prefix: int = IPV6_PREFIX) -> str:
     if host is None:
         return UNKNOWN_CLIENT
-    group = group_ip(host)
+    group = group_ip(host, ipv6_prefix=ipv6_prefix)
     return group if group is not None else host
 
 
@@ -58,7 +67,18 @@ def rate_limit_headers(
     }
 
 
-def rate_subject(rule: RateLimitRule, host: str | None, api_key: ApiKey | None) -> str:
-    if rule.name == "api" and api_key is not None:
-        return api_key.key
+def rate_subject(
+    rule: RateLimitRule,
+    host: str | None,
+    api_key: ApiKey | None,
+    *,
+    session_token: str | None,
+) -> str:
+    # cobalt: keyGenerator: req => req.rateLimitKey || keyGenerator(req), where
+    # rateLimitKey is the API key or the hashed session token (core/api.js:89, 182).
+    if rule.name == "api":
+        if api_key is not None:
+            return api_key.key
+        if session_token is not None:
+            return session_token
     return client_group(host)

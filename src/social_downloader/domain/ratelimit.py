@@ -11,6 +11,9 @@ RATELIMIT_MAX: Final[int] = 20
 TUNNEL_RATELIMIT_WINDOW_SECONDS: Final[int] = 60
 TUNNEL_RATELIMIT_MAX: Final[int] = 40
 
+SESSION_RATELIMIT_WINDOW_SECONDS: Final[int] = 60
+SESSION_RATELIMIT_MAX: Final[int] = 10
+
 
 def group_ip(ip: str, *, ipv6_prefix: int = IPV6_PREFIX) -> str | None:
     try:

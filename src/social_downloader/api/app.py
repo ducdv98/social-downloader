@@ -22,6 +22,7 @@ from social_downloader.api.errors import (
 )
 from social_downloader.api.ratelimit import (
     RATE_SALT_BYTES,
+    client_group,
     rate_limit_headers,
     rate_subject,
     rule_for,
@@ -35,6 +36,7 @@ from social_downloader.api.schemas import (
     PickerResponse,
     RedirectResponse,
     ResponseModel,
+    SessionResponse,
     TunnelResponse,
 )
 from social_downloader.api.settings import Settings
@@ -63,6 +65,13 @@ from social_downloader.domain.ratelimit import (
 from social_downloader.domain.ratelimit import (
     decide as decide_ratelimit,
 )
+from social_downloader.domain.session import (
+    SESSION_IPV6_PREFIX,
+    SessionErrorCode,
+    check_session,
+    generate_token,
+    new_jti,
+)
 from social_downloader.domain.store import Store
 from social_downloader.domain.tunnel import TunnelRecord, TunnelRejected
 from social_downloader.domain.url import SERVICES, Extracted, extract, normalize_url
@@ -77,6 +86,7 @@ from social_downloader.infra.key_source import (
 )
 from social_downloader.infra.memory_ratelimit import MemoryRateLimitStore
 from social_downloader.infra.memory_store import MemoryStore
+from social_downloader.infra.turnstile import verify_turnstile
 from social_downloader.services.resolve import resolve
 from social_downloader.services.tunnel import (
     create_tunnel,
@@ -190,6 +200,11 @@ def get_api_keys(request: Request) -> Mapping[str, ApiKey]:
 def request_api_key(request: Request) -> ApiKey | None:
     api_key = getattr(request.state, "api_key", None)
     return api_key if isinstance(api_key, ApiKey) else None
+
+
+def request_session_token(request: Request) -> str | None:
+    token = getattr(request.state, "session_token", None)
+    return token if isinstance(token, str) else None
 
 
 def get_resolver(
@@ -319,7 +334,9 @@ async def _rate_limit(
         return await call_next(request)
 
     host = request.client.host if request.client else None
-    subject = rate_subject(rule, host, api_key)
+    subject = rate_subject(
+        rule, host, api_key, session_token=request_session_token(request)
+    )
     key = f"{rule.name}:{rate_key(subject, salt=get_rate_salt(request))}"
     hit = await get_rate_limit_store(request).hit(key, rule.window_seconds)
     decision = decide_ratelimit(hit, limit=rule.limit)
@@ -328,7 +345,7 @@ async def _rate_limit(
     if not decision.allowed:
         response: Response
         match rule.name:
-            case "api":
+            case "api" | "session":
                 response = _json(*rate_exceeded_response(rule.window_seconds))
             case "tunnel":
                 response = Response(status_code=429)
@@ -341,6 +358,33 @@ async def _rate_limit(
     response = await call_next(request)
     response.headers.update(headers)
     return response
+
+
+@app.middleware("http")
+async def _check_session(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    # cobalt: core/api.js lines 163-190. Runs after the key check and before the
+    # rate limit; an accepted API key skips it (cobalt: `|| req.rateLimitKey`).
+    if request.method != "POST" or request.url.path != "/":
+        return await call_next(request)
+
+    session = get_settings(request).session
+    if session is None or request_api_key(request) is not None:
+        return await call_next(request)
+
+    host = request.client.host if request.client else None
+    result = check_session(
+        request.headers.get("authorization"),
+        client_group(host, ipv6_prefix=SESSION_IPV6_PREFIX),
+        secret=session.jwt_secret,
+        now=int(time.time()),
+    )
+    if isinstance(result, SessionErrorCode):
+        return _json(*error_response(result))
+
+    request.state.session_token = result
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -362,7 +406,11 @@ async def _check_api_key(
     )
 
     if isinstance(result, AuthErrorCode):
-        if not settings.api_auth_required and result in NO_KEY_ERRORS:
+        # A missing or non-key Authorization is let through when sessions are on
+        # (the session check then needs a Bearer token) or when auth is optional.
+        # cobalt: (env.sessionEnabled || !env.authRequired) && [...].includes(error)
+        no_key_allowed = settings.session is not None or not settings.api_auth_required
+        if no_key_allowed and result in NO_KEY_ERRORS:
             return await call_next(request)
         return _json(*error_response(result))
 
@@ -437,6 +485,38 @@ async def process(
     return _json(*await resolver(request, extracted_result))
 
 
+@app.post("/session")
+async def create_session(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+    client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
+) -> JSONResponse:
+    # cobalt: core/api.js lines 207-232. The session rate limit has already run.
+    session = settings.session
+    if session is None:
+        return _json(*error_response(ApiErrorCode.AUTH_NOT_CONFIGURED))
+
+    answer = request.headers.get("cf-turnstile-response")
+    if not answer:
+        return _json(*error_response(ApiErrorCode.TURNSTILE_MISSING))
+
+    # Cloudflare gets the raw address (cobalt's req.ip); the token binds to its /32.
+    host = request.client.host if request.client else None
+    if not await verify_turnstile(
+        client, secret=session.turnstile_secret, response=answer, remote_ip=host
+    ):
+        return _json(*error_response(ApiErrorCode.TURNSTILE_INVALID))
+
+    token = generate_token(
+        client_group(host, ipv6_prefix=SESSION_IPV6_PREFIX),
+        secret=session.jwt_secret,
+        now=int(time.time()),
+        lifetime=session.jwt_expiry,
+        jti=new_jti(),
+    )
+    return _json(200, SessionResponse(token=token.token, exp=token.exp))
+
+
 @app.get("/tunnel")
 async def tunnel(
     request: Request,
@@ -485,6 +565,9 @@ async def instance_info(
                 version=_VERSION,
                 start_time=_START_TIME,
                 url=str(settings.api_url) if settings.api_url is not None else "",
+                turnstile_sitekey=settings.session.turnstile_sitekey
+                if settings.session is not None
+                else None,
                 services=[key for key in SERVICES if key in settings.enabled_services],
             ),
             git=GitInfo(),

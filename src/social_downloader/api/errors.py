@@ -5,6 +5,7 @@ from typing import Any
 from social_downloader.api.schemas import ErrorContext, ErrorInfo, ErrorResponse
 from social_downloader.domain.apikey import AuthErrorCode
 from social_downloader.domain.errors import ErrorCode
+from social_downloader.domain.session import SessionErrorCode
 
 _PREFIX = "error.api."
 
@@ -18,10 +19,13 @@ class ApiErrorCode(StrEnum):
     HEADER_CONTENT_TYPE = "header.content_type"
     TUNNEL_UNSUPPORTED = "service.tunnel_unsupported"
     RATE_EXCEEDED = "rate_exceeded"
+    AUTH_NOT_CONFIGURED = "auth.not_configured"
+    TURNSTILE_MISSING = "auth.turnstile.missing"
+    TURNSTILE_INVALID = "auth.turnstile.invalid"
 
 
 def error_response(
-    code: ApiErrorCode | ErrorCode | AuthErrorCode,
+    code: ApiErrorCode | ErrorCode | AuthErrorCode | SessionErrorCode,
     context: Mapping[str, str] | None = None,
 ) -> tuple[int, ErrorResponse]:
     response_code = f"{_PREFIX}{code}"

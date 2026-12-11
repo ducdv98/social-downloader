@@ -7,6 +7,8 @@ from social_downloader.domain.ratelimit import (
     IPV6_PREFIX,
     RATELIMIT_MAX,
     RATELIMIT_WINDOW_SECONDS,
+    SESSION_RATELIMIT_MAX,
+    SESSION_RATELIMIT_WINDOW_SECONDS,
     TUNNEL_RATELIMIT_MAX,
     TUNNEL_RATELIMIT_WINDOW_SECONDS,
     Hit,
@@ -33,6 +35,13 @@ def test_default_limits_match_cobalt() -> None:
     assert RATELIMIT_MAX == 20
     assert TUNNEL_RATELIMIT_WINDOW_SECONDS == 60
     assert TUNNEL_RATELIMIT_MAX == 40
+
+
+def test_session_limits_match_cobalt() -> None:
+    # core/env.js lines 81-87: SESSION_RATELIMIT_WINDOW 60, SESSION_RATELIMIT_MAX 10.
+    # Read by the Settings defaults (Phase 7, item 4b).
+    assert SESSION_RATELIMIT_WINDOW_SECONDS == 60
+    assert SESSION_RATELIMIT_MAX == 10
 
 
 # (raw client address, expected group)
