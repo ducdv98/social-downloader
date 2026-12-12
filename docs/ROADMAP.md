@@ -114,7 +114,7 @@ Take one step per session. Tick boxes as you go.
 **Goal:** run it like a real service.
 **Concepts:** Docker multi-stage builds, non-root containers, uvicorn workers, shared state across workers.
 
-- [ ] Dockerfile (with ffmpeg, a non-root user and a healthcheck)
+- [x] Dockerfile (with ffmpeg, a non-root user and a healthcheck; ADR 0025)
 - [ ] docker-compose with Redis
 - [ ] Multiple workers sharing secrets and state through Redis and config
 - [ ] Load-test smoke check

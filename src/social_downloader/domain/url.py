@@ -8,7 +8,7 @@ import tldextract
 
 from social_downloader.domain.errors import ErrorCode, ExtractError
 
-_EXTRACTOR = tldextract.TLDExtract(suffix_list_urls=())
+_EXTRACTOR = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
 
 TWITTER_ALT_HOSTS = frozenset({"x.com", "vxtwitter.com", "fixvx.com"})
 TWITTER_ALLOWED_SUBDOMAINS = frozenset({"mobile", "www", ""})
