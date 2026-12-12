@@ -430,10 +430,11 @@ def test_a_missing_key_wins_over_a_missing_url(start: Start) -> None:
 
 def test_middleware_order() -> None:
     # Starlette lists the outermost layer first; index 0 is ProxyHeadersMiddleware
-    # (tests/test_app.py). Each @app.middleware("http") layer keeps its function
-    # in kwargs["dispatch"]. Starlette types kwargs values as `object`, so getattr.
+    # (tests/test_app.py) and index 1 is SettingsCorsMiddleware (tests/test_cors.py).
+    # Each @app.middleware("http") layer keeps its function in kwargs["dispatch"].
+    # Starlette types kwargs values as `object`, so getattr.
     names = [
-        getattr(m.kwargs["dispatch"], "__name__", None) for m in app.user_middleware[1:]
+        getattr(m.kwargs["dispatch"], "__name__", None) for m in app.user_middleware[2:]
     ]
     assert names == [
         "_check_headers",

@@ -106,6 +106,7 @@ Take one step per session. Tick boxes as you go.
 - [x] API-key auth with per-key limits (key file from `API_KEY_URL` reloaded every 900 s, `API_AUTH_REQUIRED`, per-key limit, IPs, User-Agents and services; ADR 0020)
 - [x] Optional session JWT (built with the standard library; Turnstile, `POST /session` with its own limit, the `Bearer` check on `POST /` skipped for an accepted key; ADR 0021)
 - [x] structlog JSON logs (no request logs, uvicorn's access log off, the `social-downloader` entry point; ADR 0022) and a liveness-only `GET /health` (ADR 0023)
+- [x] CORS (`CORS_WILDCARD`, `CORS_URL`; Starlette's `CORSMiddleware` built from the settings, outside every check; open questions 44 and 50; ADR 0024)
 - [ ] Prometheus metrics (deferred on 2026-12-12; the proposal is in open question 54)
 
 ## Phase 8: Deploy

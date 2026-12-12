@@ -15,6 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
+from social_downloader.api.cors import SettingsCorsMiddleware
 from social_downloader.api.errors import (
     ApiErrorCode,
     error_response,
@@ -451,6 +452,7 @@ async def _check_headers(
     return await call_next(request)
 
 
+app.add_middleware(SettingsCorsMiddleware)
 app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=list(TRUSTED_PROXIES))
 
 

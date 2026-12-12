@@ -8,8 +8,10 @@ from collections.abc import Iterator
 import pytest
 
 # Every environment variable that api/settings.py reads (Phase 7, items 1, 2c, 3c, 4b,
-# 5a).
+# 5a, and CORS).
 SETTINGS_VARIABLES = (
+    "CORS_WILDCARD",
+    "CORS_URL",
     "API_PORT",
     "API_LISTEN_ADDRESS",
     "API_KEY_URL",

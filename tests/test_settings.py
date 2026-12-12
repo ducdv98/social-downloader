@@ -264,6 +264,127 @@ def test_rejects_an_empty_listen_address(monkeypatch: pytest.MonkeyPatch) -> Non
         Settings()
 
 
+# --- CORS_WILDCARD and CORS_URL ----------------------------------------------------
+#
+# cobalt: corsWildcard = env.CORS_WILDCARD !== '0' and corsURL = env.CORS_URL
+# (core/env.js lines 70-71). Only the text "0" turns the wildcard off there; we
+# read a bool, so "false", "no" and "off" do too, and nonsense stops the server.
+# CORS_URL must be an origin, and only counts with the wildcard off (ADR 0024).
+
+
+def test_cors_defaults() -> None:
+    settings = Settings()
+    assert settings.cors_wildcard is True
+    assert settings.cors_url is None
+    assert settings.cors_origin is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param("0", False, id="0"),
+        pytest.param("1", True, id="1"),
+        pytest.param("false", False, id="false"),
+        pytest.param("true", True, id="true"),
+        pytest.param("no", False, id="no"),
+        pytest.param("off", False, id="off"),
+    ],
+)
+def test_reads_cors_wildcard(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: bool
+) -> None:
+    monkeypatch.setenv("CORS_WILDCARD", raw)
+    assert Settings().cors_wildcard is expected
+
+
+@pytest.mark.parametrize("raw", ["maybe", "2", ""])
+def test_rejects_a_bad_cors_wildcard(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    monkeypatch.setenv("CORS_WILDCARD", raw)
+    with pytest.raises(ValidationError, match="cors_wildcard"):
+        Settings()
+
+
+# (raw CORS_URL, expected cors_origin). A browser's Origin header is lower case,
+# has no path and no default port, and uses the xn-- form of a non-ASCII host.
+CORS_URL_CASES = [
+    pytest.param("https://web.example", "https://web.example", id="bare"),
+    pytest.param("https://web.example/", "https://web.example", id="trailing slash"),
+    pytest.param("https://Web.Example", "https://web.example", id="upper case"),
+    pytest.param("https://web.example:443", "https://web.example", id="default port"),
+    pytest.param("http://localhost:5173", "http://localhost:5173", id="other port"),
+    pytest.param("https://bücher.example", "https://xn--bcher-kva.example", id="idn"),
+]
+
+
+@pytest.mark.parametrize(("raw", "expected"), CORS_URL_CASES)
+def test_reads_cors_url_as_an_origin(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: str
+) -> None:
+    monkeypatch.setenv("CORS_WILDCARD", "0")
+    monkeypatch.setenv("CORS_URL", raw)
+    assert Settings().cors_origin == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param("https://web.example/app", id="path"),
+        pytest.param("https://web.example/?x=1", id="query"),
+        pytest.param("https://web.example/#top", id="fragment"),
+        # pydantic keeps an empty "?" or "#" as "" (not None), and str() keeps it too,
+        # so the origin would become "https://web.example/?" and never match.
+        pytest.param("https://web.example/?", id="empty query"),
+        pytest.param("https://web.example/#", id="empty fragment"),
+        pytest.param("https://user:pass@web.example", id="user and password"),
+        pytest.param("https://user@web.example", id="user only"),
+        pytest.param("ftp://web.example", id="not http"),
+        pytest.param("web.example", id="no scheme"),
+    ],
+)
+def test_rejects_a_cors_url_that_is_not_an_origin(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv("CORS_WILDCARD", "0")
+    monkeypatch.setenv("CORS_URL", raw)
+    with pytest.raises(ValidationError, match="cors_url"):
+        Settings()
+
+
+def test_an_empty_cors_url_is_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    # cobalt: "" is falsy, so `CORS_URL=` in a .env file means no URL.
+    monkeypatch.setenv("CORS_WILDCARD", "0")
+    monkeypatch.setenv("CORS_URL", "")
+    settings = Settings()
+    assert settings.cors_url is None
+    assert settings.cors_origin is None
+
+
+def test_an_empty_cors_url_with_the_wildcard_on_is_fine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CORS_URL", "")
+    assert Settings().cors_wildcard is True
+
+
+def test_cors_url_with_the_wildcard_on_stops_the_startup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # cobalt ignores CORS_URL here, and the instance stays open to every origin
+    # while its operator believes it is restricted to one.
+    monkeypatch.setenv("CORS_URL", "https://web.example")
+    with pytest.raises(ValidationError, match="CORS_URL needs CORS_WILDCARD=0"):
+        Settings()
+
+
+def test_the_wildcard_off_without_a_url_is_fine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CORS_WILDCARD", "0")
+    settings = Settings()
+    assert settings.cors_wildcard is False
+    assert settings.cors_origin is None
+
+
 # --- DISABLED_SERVICES ------------------------------------------------------------
 
 # (raw value, expected disabled_services). cobalt: `env.DISABLED_SERVICES?.split(',')`

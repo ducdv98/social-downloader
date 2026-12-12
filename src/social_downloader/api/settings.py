@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     )
 
     api_url: HttpUrl | None = None
+    cors_wildcard: bool = True  # env: CORS_WILDCARD
+    cors_url: HttpUrl | None = None  # env: CORS_URL
     disabled_services: Annotated[frozenset[str], NoDecode] = frozenset()
     tunnel_lifespan: PositiveInt = TUNNEL_LIFESPAN_SECONDS
     max_ffmpeg_processes: PositiveInt = MAX_FFMPEG_PROCESSES
@@ -111,8 +113,35 @@ class Settings(BaseSettings):
             raise ValueError("API_AUTH_REQUIRED needs API_KEY_URL")
         return self
 
+    @field_validator("cors_url", mode="after")
+    @classmethod
+    def _origin_only(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value is None:
+            return None
+        if (
+            value.path != "/"
+            or value.query is not None
+            or value.fragment is not None
+            or value.username is not None
+            or value.password is not None
+        ):
+            raise ValueError("must be an origin: scheme, host and optional port")
+        return value
+
+    @model_validator(mode="after")
+    def _cors_url_needs_wildcard_off(self) -> Self:
+        if self.cors_wildcard and self.cors_url is not None:
+            raise ValueError("CORS_URL needs CORS_WILDCARD=0")
+        return self
+
+    @property
+    def cors_origin(self) -> str | None:
+        if self.cors_url is None:
+            return None
+        return str(self.cors_url).removesuffix("/")
+
     @field_validator(
-        "turnstile_sitekey", "turnstile_secret", "jwt_secret", mode="before"
+        "turnstile_sitekey", "turnstile_secret", "jwt_secret", "cors_url", mode="before"
     )
     @classmethod
     def _empty_is_unset(cls, value: object) -> object:
