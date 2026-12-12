@@ -1,8 +1,9 @@
 from dataclasses import dataclass, field
-from typing import Annotated, Self
+from typing import Annotated, Final, Self
 
 from pydantic import (
     AnyUrl,
+    Field,
     HttpUrl,
     PositiveInt,
     SecretStr,
@@ -26,6 +27,9 @@ from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
 from social_downloader.infra.ffmpeg import FFMPEG_BINARY, MAX_FFMPEG_PROCESSES
 from social_downloader.services.tunnel import TUNNEL_LIFESPAN_SECONDS
 
+API_PORT: Final = 9000
+API_LISTEN_ADDRESS: Final = "0.0.0.0"
+
 
 @dataclass(frozen=True)
 class SessionSettings:
@@ -37,6 +41,11 @@ class SessionSettings:
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(frozen=True, hide_input_in_errors=True)
+
+    api_port: Annotated[int, Field(ge=1, le=65535)] = API_PORT  # env: API_PORT
+    api_listen_address: Annotated[str, StringConstraints(min_length=1)] = (
+        API_LISTEN_ADDRESS  # env: API_LISTEN_ADDRESS
+    )
 
     api_url: HttpUrl | None = None
     disabled_services: Annotated[frozenset[str], NoDecode] = frozenset()

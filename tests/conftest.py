@@ -7,8 +7,11 @@ from collections.abc import Iterator
 
 import pytest
 
-# Every environment variable that api/settings.py reads (Phase 7, items 1, 2c, 3c, 4b).
+# Every environment variable that api/settings.py reads (Phase 7, items 1, 2c, 3c, 4b,
+# 5a).
 SETTINGS_VARIABLES = (
+    "API_PORT",
+    "API_LISTEN_ADDRESS",
     "API_KEY_URL",
     "API_AUTH_REQUIRED",
     "API_URL",

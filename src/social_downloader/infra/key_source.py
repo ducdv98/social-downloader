@@ -1,6 +1,5 @@
 import asyncio
 import json
-import logging
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Final
@@ -8,10 +7,11 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 import httpx
+import structlog
 
 from social_downloader.domain.apikey import ApiKey, parse_key_file
 
-logger = logging.getLogger(__name__)
+logger = structlog.stdlib.get_logger(__name__)
 
 KEY_RELOAD_INTERVAL_SECONDS: Final = 900
 KEY_LOAD_ERRORS: Final[tuple[type[Exception], ...]] = (
@@ -50,7 +50,7 @@ async def reload_keys_forever(
         await asyncio.sleep(interval)
         try:
             keys = await load()
-        except KEY_LOAD_ERRORS:
-            logger.warning("failed loading API keys", exc_info=True)
+        except KEY_LOAD_ERRORS as error:
+            logger.warning("api_keys.reload_failed", exc_info=error)
             continue
         on_loaded(keys)

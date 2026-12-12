@@ -15,17 +15,18 @@ pytest-asyncio).
 
 import asyncio
 import json
-import logging
 import time
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping, MutableMapping
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 import social_downloader.api.app as app_module
 from social_downloader.api.app import lifespan
@@ -47,8 +48,6 @@ MOVED_URL = "https://cdn.example.com/keys-v2.json"
 
 # A fixed set, so these tests don't change when a new extractor is added.
 ALL_SERVICES = frozenset({"tiktok", "twitter", "streamable"})
-
-LOGGER_NAME = "social_downloader.infra.key_source"
 
 
 def write_keys(path: Path, data: object) -> str:
@@ -455,33 +454,42 @@ def test_several_failures_in_a_row_keep_going() -> None:
     assert loader.calls == 4
 
 
-def test_a_failed_load_logs_a_warning(caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.WARNING, logger=LOGGER_NAME)
-    loader = FakeLoader(FileNotFoundError("gone"), KEYS_A)
-    run_reload(loader, until=lambda loaded: len(loaded) == 1)
-
-    records = [r for r in caplog.records if r.name == LOGGER_NAME]
-    assert len(records) == 1
-    record = records[0]
-    assert record.levelno == logging.WARNING
-    assert record.getMessage() == "failed loading API keys"
-    # exc_info=True: the traceback says why, so the operator can fix it.
-    assert record.exc_info is not None
-    assert isinstance(record.exc_info[1], FileNotFoundError)
+def test_a_failed_load_logs_a_warning() -> None:
+    # cobalt: console.error("Failed loading API keys at ...") and the error
+    # (api-keys.js lines 180-181). The exception itself goes in exc_info, so the
+    # JSON line gets its traceback and the operator can see why.
+    error = FileNotFoundError("gone")
+    loader = FakeLoader(error, KEYS_A)
+    with capture_logs() as logs:
+        run_reload(loader, until=lambda loaded: len(loaded) == 1)
+    assert logs == [
+        {"event": "api_keys.reload_failed", "log_level": "warning", "exc_info": error}
+    ]
 
 
-def test_a_successful_load_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.DEBUG, logger=LOGGER_NAME)
-    run_reload(FakeLoader(KEYS_A), until=lambda loaded: len(loaded) == 1)
-    assert [r for r in caplog.records if r.name == LOGGER_NAME] == []
+def test_each_failure_logs_its_own_warning() -> None:
+    first, second = OSError("1"), ValueError("2")
+    loader = FakeLoader(first, second, KEYS_A)
+    with capture_logs() as logs:
+        run_reload(loader, until=lambda loaded: len(loaded) == 1)
+    assert [entry["exc_info"] for entry in logs] == [first, second]
 
 
-def test_the_log_does_not_contain_the_keys(caplog: pytest.LogCaptureFixture) -> None:
+def test_a_successful_load_logs_nothing() -> None:
+    # cobalt logs a reload from a URL only when it fails (wrapLoad, `initial ||
+    # reader`). The first load is logged by the lifespan, not here.
+    with capture_logs() as logs:
+        run_reload(FakeLoader(KEYS_A), until=lambda loaded: len(loaded) == 1)
+    assert logs == []
+
+
+def test_the_log_does_not_contain_the_keys() -> None:
     # A key is a password. Only the error goes to the log, never the file.
-    caplog.set_level(logging.DEBUG, logger=LOGGER_NAME)
     loader = FakeLoader(KeyFileError("detail object contains invalid limit"), KEYS_A)
-    run_reload(loader, until=lambda loaded: len(loaded) == 1)
-    assert KEY not in caplog.text
+    with capture_logs() as logs:
+        run_reload(loader, until=lambda loaded: len(loaded) == 1)
+    assert len(logs) == 1
+    assert KEY not in repr(logs)
 
 
 def test_cancelling_ends_the_task_during_the_sleep() -> None:
@@ -608,6 +616,79 @@ def test_a_disabled_service_in_allowed_services_still_loads(
     app = fresh_app()
     with TestClient(app):
         assert app.state.api_keys[KEY].allowed_services == frozenset({"tiktok"})
+
+
+def loaded_events(
+    logs: list[MutableMapping[str, Any]],
+) -> list[MutableMapping[str, Any]]:
+    return [entry for entry in logs if entry["event"] == "api_keys.loaded"]
+
+
+def test_the_first_load_logs_how_many_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # cobalt: console.log("[✓] api keys loaded successfully!") (api-keys.js 175).
+    url = write_keys(tmp_path / "keys.json", {KEY: {}, OTHER_KEY: {}})
+    monkeypatch.setenv("API_KEY_URL", url)
+    with capture_logs() as logs:
+        with TestClient(fresh_app()):
+            pass
+    assert loaded_events(logs) == [
+        {"event": "api_keys.loaded", "log_level": "info", "count": 2}
+    ]
+
+
+def test_an_empty_key_file_logs_a_count_of_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("API_KEY_URL", write_keys(tmp_path / "keys.json", {}))
+    with capture_logs() as logs:
+        with TestClient(fresh_app()):
+            pass
+    assert [entry["count"] for entry in loaded_events(logs)] == [0]
+
+
+def test_without_a_key_url_nothing_is_logged() -> None:
+    with capture_logs() as logs:
+        with TestClient(fresh_app()):
+            pass
+    assert loaded_events(logs) == []
+
+
+def test_the_loaded_event_does_not_contain_the_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = write_keys(tmp_path / "keys.json", {KEY: {"name": "me"}})
+    monkeypatch.setenv("API_KEY_URL", url)
+    with capture_logs() as logs:
+        with TestClient(fresh_app()):
+            pass
+    assert len(loaded_events(logs)) == 1
+    assert KEY not in repr(logs)
+
+
+def test_a_failed_first_load_logs_no_loaded_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("API_KEY_URL", (tmp_path / "missing.json").as_uri())
+    with capture_logs() as logs:
+        with pytest.raises(FileNotFoundError):
+            with TestClient(fresh_app()):
+                pass
+    assert loaded_events(logs) == []
+
+
+def test_a_reload_does_not_log_loaded_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fast_reload: None
+) -> None:
+    path = tmp_path / "keys.json"
+    monkeypatch.setenv("API_KEY_URL", write_keys(path, {KEY: {}}))
+    app = fresh_app()
+    with capture_logs() as logs:
+        with TestClient(app):
+            write_keys(path, {OTHER_KEY: {}})
+            assert wait_until(lambda: set(app.state.api_keys) == {OTHER_KEY})
+    assert [entry["count"] for entry in loaded_events(logs)] == [1]
 
 
 # Fail fast (decision 1): cobalt logs and starts with no keys; we refuse to start.

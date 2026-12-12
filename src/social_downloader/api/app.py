@@ -9,6 +9,7 @@ from importlib import metadata
 from typing import Annotated, Final, assert_never
 
 import httpx
+import structlog
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -93,6 +94,8 @@ from social_downloader.services.tunnel import (
     has_valid_shape,
     verify_tunnel,
 )
+
+logger = structlog.stdlib.get_logger(__name__)
 
 _JSON_MEDIA_TYPE = re.compile(r"application/json(; charset=utf-8)?")
 _MAX_BODY_BYTES = 1024
@@ -302,7 +305,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             def store(key: Mapping[str, ApiKey]) -> None:
                 app.state.api_keys = key
 
-            store(await load())
+            keys = await load()
+            store(keys)
+            logger.info("api_keys.loaded", count=len(keys))
 
             reload_task = asyncio.create_task(
                 reload_keys_forever(

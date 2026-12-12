@@ -18,7 +18,12 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 
 from social_downloader.api.app import app, get_settings, lifespan
-from social_downloader.api.settings import SessionSettings, Settings
+from social_downloader.api.settings import (
+    API_LISTEN_ADDRESS,
+    API_PORT,
+    SessionSettings,
+    Settings,
+)
 from social_downloader.domain.ratelimit import (
     RATELIMIT_MAX,
     RATELIMIT_WINDOW_SECONDS,
@@ -190,6 +195,72 @@ def test_reads_api_url(
 def test_rejects_a_bad_api_url(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
     monkeypatch.setenv("API_URL", raw)
     with pytest.raises(ValidationError, match="api_url"):
+        Settings()
+
+
+# --- API_PORT and API_LISTEN_ADDRESS (item 5a) -------------------------------------
+#
+# cobalt: apiPort = env.API_PORT || 9000 and listenAddress = env.API_LISTEN_ADDRESS
+# (core/env.js lines 64 and 67). Unset, Node listens on every interface; "0.0.0.0"
+# is the closest uvicorn value. main() passes both to uvicorn.run.
+
+
+def test_server_address_defaults() -> None:
+    settings = Settings()
+    assert settings.api_port == API_PORT == 9000
+    assert settings.api_listen_address == API_LISTEN_ADDRESS == "0.0.0.0"
+
+
+# (variable, raw value, Settings attribute, expected value)
+SERVER_READ_CASES = [
+    pytest.param("API_PORT", "8080", "api_port", 8080, id="port"),
+    pytest.param("API_PORT", "1", "api_port", 1, id="lowest port"),
+    pytest.param("API_PORT", "65535", "api_port", 65535, id="highest port"),
+    pytest.param(
+        "API_LISTEN_ADDRESS", "127.0.0.1", "api_listen_address", "127.0.0.1", id="ipv4"
+    ),
+    pytest.param("API_LISTEN_ADDRESS", "::", "api_listen_address", "::", id="ipv6"),
+    pytest.param(
+        "API_LISTEN_ADDRESS", "localhost", "api_listen_address", "localhost", id="name"
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("variable", "raw", "attribute", "expected"), SERVER_READ_CASES
+)
+def test_reads_a_server_variable(
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    raw: str,
+    attribute: str,
+    expected: object,
+) -> None:
+    monkeypatch.setenv(variable, raw)
+    assert getattr(Settings(), attribute) == expected
+
+
+# A TCP port is 1 to 65535. cobalt would pass "abc" or "0" on to Node's listen().
+@pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param("0", id="zero"),
+        pytest.param("65536", id="too high"),
+        pytest.param("-1", id="negative"),
+        pytest.param("abc", id="not a number"),
+        pytest.param("1.5", id="not an int"),
+        pytest.param("", id="empty"),
+    ],
+)
+def test_rejects_a_bad_port(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    monkeypatch.setenv("API_PORT", raw)
+    with pytest.raises(ValidationError, match="api_port"):
+        Settings()
+
+
+def test_rejects_an_empty_listen_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("API_LISTEN_ADDRESS", "")
+    with pytest.raises(ValidationError, match="api_listen_address"):
         Settings()
 
 
