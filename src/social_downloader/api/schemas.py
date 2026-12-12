@@ -166,3 +166,7 @@ class InstanceInfoResponse(ResponseModel):
 class SessionResponse(ResponseModel):
     token: str
     exp: int  # seconds the client may use the token: the lifetime minus 2
+
+
+class HealthResponse(ResponseModel):
+    status: Literal["ok"] = "ok"

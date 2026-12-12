@@ -32,6 +32,7 @@ from social_downloader.api.schemas import (
     ApiRequest,
     CobaltInfo,
     GitInfo,
+    HealthResponse,
     InstanceInfoResponse,
     PickerItem,
     PickerResponse,
@@ -578,3 +579,8 @@ async def instance_info(
             git=GitInfo(),
         ),
     )
+
+
+@app.get("/health")
+async def health() -> JSONResponse:
+    return _json(200, HealthResponse())

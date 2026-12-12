@@ -105,7 +105,8 @@ Take one step per session. Tick boxes as you go.
 - [x] Rate limiting per IP (IPv6 grouped by /56; `POST /` and `GET /tunnel`, memory store per process until Phase 8; ADR 0019)
 - [x] API-key auth with per-key limits (key file from `API_KEY_URL` reloaded every 900 s, `API_AUTH_REQUIRED`, per-key limit, IPs, User-Agents and services; ADR 0020)
 - [x] Optional session JWT (built with the standard library; Turnstile, `POST /session` with its own limit, the `Bearer` check on `POST /` skipped for an accepted key; ADR 0021)
-- [ ] structlog JSON logs, a `/health` endpoint, Prometheus metrics
+- [x] structlog JSON logs (no request logs, uvicorn's access log off, the `social-downloader` entry point; ADR 0022) and a liveness-only `GET /health` (ADR 0023)
+- [ ] Prometheus metrics (deferred on 2026-12-12; the proposal is in open question 54)
 
 ## Phase 8: Deploy
 
