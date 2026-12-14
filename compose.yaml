@@ -12,6 +12,7 @@ services:
     environment:
       API_URL: "http://localhost:9000/"   # base of every tunnel link
       API_REDIS_URL: "redis://redis:6379/0"
+      API_INSTANCE_COUNT: "${API_INSTANCE_COUNT:-2}"
       TUNNEL_HMAC_KEY: "${TUNNEL_HMAC_KEY:?set TUNNEL_HMAC_KEY in .env (python -c 'import secrets; print(secrets.token_hex(32))')}"
       RATE_SALT: "${RATE_SALT:?set RATE_SALT in .env (python -c 'import secrets; print(secrets.token_hex(32))')}"
     depends_on:

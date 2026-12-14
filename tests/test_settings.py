@@ -19,6 +19,7 @@ from pydantic import SecretStr, ValidationError
 
 from social_downloader.api.app import app, get_settings, lifespan
 from social_downloader.api.settings import (
+    API_INSTANCE_COUNT,
     API_LISTEN_ADDRESS,
     API_PORT,
     SessionSettings,
@@ -687,6 +688,178 @@ def test_rate_salt_and_hmac_key_are_separate(
     monkeypatch.delenv("RATE_SALT")
     monkeypatch.setenv("TUNNEL_HMAC_KEY", LONG_KEY)
     assert Settings().rate_salt is None
+
+
+# --- API_INSTANCE_COUNT (Phase 8, item 3c) ----------------------------------------
+#
+# cobalt: instanceCount: (env.API_INSTANCE_COUNT && parseInt(env.API_INSTANCE_COUNT))
+# || 1 (core/env.js line 113), so "0" and "abc" silently become 1. Above 1 it needs
+# Redis (env.js lines 146-147: "API_REDIS_URL is required when API_INSTANCE_COUNT
+# is >= 2"). cobalt's primary process sends both salts to its workers; ours can't,
+# so we also need TUNNEL_HMAC_KEY and RATE_SALT, or each worker would make its own
+# random key and salt (ADR 0028).
+SHARED_STATE = {
+    "API_REDIS_URL": "redis://redis:6379/0",
+    "TUNNEL_HMAC_KEY": LONG_KEY,
+    "RATE_SALT": RATE_SALT,
+}
+
+
+def _share_state(
+    monkeypatch: pytest.MonkeyPatch, *, leave_out: tuple[str, ...] = ()
+) -> None:
+    for name, value in SHARED_STATE.items():
+        if name not in leave_out:
+            monkeypatch.setenv(name, value)
+
+
+def _needs_message(error: ValidationError) -> str:
+    # A model validator's ValueError becomes one error with pydantic's prefix.
+    [detail] = error.errors()
+    return str(detail["msg"]).removeprefix("Value error, ")
+
+
+def test_one_instance_by_default() -> None:
+    assert Settings().api_instance_count == API_INSTANCE_COUNT == 1
+
+
+def test_one_instance_needs_nothing_shared() -> None:
+    # Today's single process: no Redis, no key, no salt is still fine.
+    settings = Settings()
+    assert settings.api_redis_url is None
+    assert settings.api_instance_count == 1
+
+
+def test_an_explicit_one_needs_nothing_shared(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("API_INSTANCE_COUNT", "1")
+    assert Settings().api_instance_count == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param("2", 2, id="two"),
+        pytest.param("8", 8, id="eight"),
+        pytest.param(" 3 ", 3, id="spaces around"),
+    ],
+)
+def test_reads_the_instance_count(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: int
+) -> None:
+    _share_state(monkeypatch)
+    monkeypatch.setenv("API_INSTANCE_COUNT", raw)
+    assert Settings().api_instance_count == expected
+
+
+def test_the_instance_count_is_an_int_not_a_string(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # uvicorn.run(workers=...) compares it with 1; "2" > 1 is a TypeError.
+    _share_state(monkeypatch)
+    monkeypatch.setenv("API_INSTANCE_COUNT", "2")
+    assert type(Settings().api_instance_count) is int
+
+
+# Each one stops the startup; cobalt would quietly run one instance.
+@pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param("0", id="zero"),
+        pytest.param("-1", id="negative"),
+        pytest.param("abc", id="not a number"),
+        pytest.param("1.5", id="not an int"),
+        pytest.param("", id="empty"),
+    ],
+)
+def test_rejects_a_bad_instance_count(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    _share_state(monkeypatch)
+    monkeypatch.setenv("API_INSTANCE_COUNT", raw)
+    with pytest.raises(ValidationError, match="api_instance_count"):
+        Settings()
+
+
+# (variables left out, the names the message lists, in this order)
+MISSING_SHARED_CASES = [
+    pytest.param(
+        ("API_REDIS_URL", "TUNNEL_HMAC_KEY", "RATE_SALT"),
+        "API_REDIS_URL, TUNNEL_HMAC_KEY, RATE_SALT",
+        id="nothing shared",
+    ),
+    pytest.param(("API_REDIS_URL",), "API_REDIS_URL", id="no redis (cobalt's rule)"),
+    pytest.param(("TUNNEL_HMAC_KEY",), "TUNNEL_HMAC_KEY", id="no hmac key"),
+    pytest.param(("RATE_SALT",), "RATE_SALT", id="no rate salt"),
+    pytest.param(
+        ("TUNNEL_HMAC_KEY", "RATE_SALT"),
+        "TUNNEL_HMAC_KEY, RATE_SALT",
+        id="redis only",
+    ),
+    pytest.param(
+        ("API_REDIS_URL", "RATE_SALT"),
+        "API_REDIS_URL, RATE_SALT",
+        id="hmac key only",
+    ),
+]
+
+
+@pytest.mark.parametrize(("leave_out", "names"), MISSING_SHARED_CASES)
+def test_several_instances_need_shared_state(
+    monkeypatch: pytest.MonkeyPatch, leave_out: tuple[str, ...], names: str
+) -> None:
+    _share_state(monkeypatch, leave_out=leave_out)
+    monkeypatch.setenv("API_INSTANCE_COUNT", "2")
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+    assert _needs_message(caught.value) == f"API_INSTANCE_COUNT above 1 needs {names}"
+
+
+def test_several_instances_with_everything_shared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _share_state(monkeypatch)
+    monkeypatch.setenv("API_INSTANCE_COUNT", "4")
+    settings = Settings()
+    assert settings.api_instance_count == 4
+    assert settings.api_redis_url is not None
+    assert settings.tunnel_hmac_key is not None
+    assert settings.rate_salt is not None
+
+
+def test_an_empty_redis_url_counts_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    # `API_REDIS_URL=` is "off" (_empty_is_unset), so it can't share anything.
+    _share_state(monkeypatch)
+    monkeypatch.setenv("API_REDIS_URL", "")
+    monkeypatch.setenv("API_INSTANCE_COUNT", "2")
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+    assert (
+        _needs_message(caught.value) == "API_INSTANCE_COUNT above 1 needs API_REDIS_URL"
+    )
+
+
+def test_sessions_are_not_required_for_several_instances(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # JWT_SECRET is already required whenever sessions are on
+    # (_session_all_or_nothing), so this validator doesn't ask for it.
+    _share_state(monkeypatch)
+    monkeypatch.setenv("API_INSTANCE_COUNT", "2")
+    assert Settings().session is None
+
+
+def test_the_shared_state_error_does_not_show_the_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The two values that are set must not reach the startup log.
+    monkeypatch.setenv("API_REDIS_URL", f"redis://:{REDIS_PASSWORD}@redis:6379/0")
+    monkeypatch.setenv("TUNNEL_HMAC_KEY", LONG_KEY)
+    monkeypatch.setenv("API_INSTANCE_COUNT", "2")
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+    for secret in (REDIS_PASSWORD, LONG_KEY):
+        assert secret not in str(caught.value)
+        assert secret not in repr(caught.value)
 
 
 # --- API_KEY_URL and API_AUTH_REQUIRED (Phase 7, item 3c-1) ---------------------

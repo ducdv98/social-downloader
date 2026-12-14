@@ -30,6 +30,7 @@ from social_downloader.services.tunnel import TUNNEL_LIFESPAN_SECONDS
 
 API_PORT: Final = 9000
 API_LISTEN_ADDRESS: Final = "0.0.0.0"
+API_INSTANCE_COUNT: Final = 1
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(frozen=True, hide_input_in_errors=True)
 
     api_port: Annotated[int, Field(ge=1, le=65535)] = API_PORT  # env: API_PORT
+    api_instance_count: PositiveInt = API_INSTANCE_COUNT
     api_listen_address: Annotated[str, StringConstraints(min_length=1)] = (
         API_LISTEN_ADDRESS  # env: API_LISTEN_ADDRESS
     )
@@ -182,6 +184,24 @@ class Settings(BaseSettings):
                 "TURNSTILE_SITEKEY, TURNSTILE_SECRET and JWT_SECRET"
                 " must be set together"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _instances_share_state(self) -> Self:
+        if self.api_instance_count == 1:
+            return self
+        missings = [
+            key
+            for key, value in (
+                ("API_REDIS_URL", self.api_redis_url),
+                ("TUNNEL_HMAC_KEY", self.tunnel_hmac_key),
+                ("RATE_SALT", self.rate_salt),
+            )
+            if value is None
+        ]
+
+        if missings:
+            raise ValueError(f"API_INSTANCE_COUNT above 1 needs {', '.join(missings)}")
         return self
 
     @property
