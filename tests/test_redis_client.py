@@ -24,9 +24,11 @@ from fastapi.testclient import TestClient
 from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from social_downloader.api.app import TUNNEL_STORE_PREFIX, app
+from social_downloader.api.app import RATE_LIMIT_STORE_PREFIX, TUNNEL_STORE_PREFIX, app
+from social_downloader.infra.memory_ratelimit import MemoryRateLimitStore
 from social_downloader.infra.memory_store import MemoryStore
 from social_downloader.infra.redis_client import REDIS_TIMEOUT_SECONDS, connect_redis
+from social_downloader.infra.redis_ratelimit import RedisRateLimitStore
 from social_downloader.infra.redis_store import RedisStore
 
 URL = "redis://cache.internal:6379/0"
@@ -247,6 +249,77 @@ def test_records_land_under_the_streams_prefix(
         c.portal.call(store.set, "abc123", b"record", 60)
         raw = c.portal.call(factory.clients[0].get, "streams:abc123")
     assert raw == b"record"
+
+
+# --- the lifespan: which rate-limit store (item 3a) -----------------------------------
+#
+# The same client feeds both stores. Keys: ratelimit:<rule>:<hash>, like cobalt's
+# RLapi_ / RLtunnel_ / RLsession_ prefixes (core/api.js lines 86-106).
+
+JSON_HEADERS = {"Accept": "application/json", "Content-Type": "application/json"}
+
+
+def test_rate_limit_prefix_is_ratelimit() -> None:
+    assert RATE_LIMIT_STORE_PREFIX == "ratelimit"
+
+
+def test_without_api_redis_url_the_rate_limit_store_is_in_memory(
+    factory: FakeRedisFactory,
+) -> None:
+    with TestClient(app):
+        assert isinstance(app.state.rate_limit_store, MemoryRateLimitStore)
+
+
+def test_with_api_redis_url_the_rate_limit_store_is_redis(
+    monkeypatch: pytest.MonkeyPatch, factory: FakeRedisFactory
+) -> None:
+    monkeypatch.setenv("API_REDIS_URL", URL)
+    with TestClient(app):
+        assert isinstance(app.state.rate_limit_store, RedisRateLimitStore)
+
+
+def test_both_stores_share_one_client(
+    monkeypatch: pytest.MonkeyPatch, factory: FakeRedisFactory
+) -> None:
+    monkeypatch.setenv("API_REDIS_URL", URL)
+    with TestClient(app) as c:
+        assert c.portal is not None
+        c.portal.call(app.state.tunnel_store.set, "abc", b"record", 60)
+        c.portal.call(app.state.rate_limit_store.hit, "api:x", 60)
+        keys = c.portal.call(factory.clients[0].keys, "*")
+    assert len(factory.calls) == 1
+    assert sorted(keys) == [b"ratelimit:api:x", b"streams:abc"]
+
+
+def test_a_request_is_counted_in_redis(
+    monkeypatch: pytest.MonkeyPatch, factory: FakeRedisFactory
+) -> None:
+    # Through the real middleware: two POST / requests from one client give one
+    # ratelimit:api:<hash> key with the value 2, and the headers count down.
+    monkeypatch.setenv("API_REDIS_URL", URL)
+    with TestClient(app, client=("203.0.113.7", 50000)) as c:
+        assert c.portal is not None
+        first = c.post("/", json={"url": "https://example.com"}, headers=JSON_HEADERS)
+        second = c.post("/", json={"url": "https://example.com"}, headers=JSON_HEADERS)
+        keys = c.portal.call(factory.clients[0].keys, "ratelimit:*")
+        value = c.portal.call(factory.clients[0].get, keys[0]) if keys else None
+    assert first.headers["Ratelimit-Remaining"] == "19"
+    assert second.headers["Ratelimit-Remaining"] == "18"
+    assert len(keys) == 1
+    # redis-py types keys() as a list of str, but a client with
+    # decode_responses=False returns bytes; isinstance makes that visible to mypy.
+    key = keys[0]
+    assert isinstance(key, bytes)
+    assert key.startswith(b"ratelimit:api:")
+    assert value == b"2"
+
+
+def test_without_api_redis_url_nothing_reaches_redis(
+    factory: FakeRedisFactory,
+) -> None:
+    with TestClient(app, client=("203.0.113.7", 50000)) as c:
+        c.post("/", json={"url": "https://example.com"}, headers=JSON_HEADERS)
+    assert factory.clients == []
 
 
 # --- the lifespan: startup and shutdown -----------------------------------------------

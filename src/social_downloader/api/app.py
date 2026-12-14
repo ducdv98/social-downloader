@@ -90,6 +90,7 @@ from social_downloader.infra.key_source import (
 from social_downloader.infra.memory_ratelimit import MemoryRateLimitStore
 from social_downloader.infra.memory_store import MemoryStore
 from social_downloader.infra.redis_client import connect_redis
+from social_downloader.infra.redis_ratelimit import RedisRateLimitStore
 from social_downloader.infra.redis_store import RedisStore
 from social_downloader.infra.turnstile import verify_turnstile
 from social_downloader.services.resolve import resolve
@@ -117,6 +118,7 @@ TRUSTED_PROXIES: Final[tuple[str, ...]] = (
 )
 
 TUNNEL_STORE_PREFIX: Final = "streams"
+RATE_LIMIT_STORE_PREFIX: Final = "ratelimit"
 
 type Resolver = Callable[[ApiRequest, Extracted], Awaitable[tuple[int, ResponseModel]]]
 
@@ -296,15 +298,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 connect_redis(str(settings.api_redis_url))
             )
             app.state.tunnel_store = RedisStore(redis, prefix=TUNNEL_STORE_PREFIX)
+            app.state.rate_limit_store = RedisRateLimitStore(
+                redis, prefix=RATE_LIMIT_STORE_PREFIX
+            )
         else:
             app.state.tunnel_store = MemoryStore()
+            app.state.rate_limit_store = MemoryRateLimitStore()
         app.state.hmac_key = (
             settings.tunnel_hmac_key.get_secret_value().encode()
             if settings.tunnel_hmac_key is not None
             else secrets.token_bytes(HMAC_KEY_MIN_BYTES)
         )
         app.state.ffmpeg_slots = FfmpegSlots(settings.max_ffmpeg_processes)
-        app.state.rate_limit_store = MemoryRateLimitStore()
         app.state.rate_salt = secrets.token_bytes(RATE_SALT_BYTES)
 
         reload_task: asyncio.Task[None] | None = None

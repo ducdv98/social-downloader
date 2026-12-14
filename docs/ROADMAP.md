@@ -116,7 +116,7 @@ Take one step per session. Tick boxes as you go.
 
 - [x] Dockerfile (with ffmpeg, a non-root user and a healthcheck; ADR 0025)
 - [x] docker-compose with Redis (tunnel records in Redis through one shared client; ADR 0026)
-- [ ] Multiple workers sharing secrets and state through Redis and config
+- [ ] Multiple workers sharing secrets and state through Redis and config (3a: rate-limit counters in Redis, done; 3b: shared rate salt)
 - [ ] Load-test smoke check
 
 ## Phase 9: Hard extractors (stretch)

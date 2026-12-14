@@ -105,3 +105,41 @@ Consequences:
   `mute` tunnel (ffmpeg in the read-only container) both answered `200` with a
   valid MP4 after `docker compose restart api`; Redis's `/data` stayed empty; with
   no `TUNNEL_HMAC_KEY`, `docker compose config` stops with the message from the file.
+
+## Amendment (2026-12-14): the rate-limit counters in Redis (Phase 8, item 3a)
+cobalt's `store/redis-ratelimit.js` opens one client for all three limiters and
+builds a `rate-limit-redis` store per limiter with the prefix `RL<name>_`
+(`RLapi_`, `RLtunnel_`, `RLsession_`; `core/api.js` lines 80-106). The library
+counts with a Lua script (`dist/index.mjs` lines 2-20): `PTTL`, then either
+`SET key 1 PX windowMs` when the result is `<= 0`, or `INCR`. It needs Lua because
+the script branches and must still run as one step; it loads the script with
+`SCRIPT LOAD` and retries after `NOSCRIPT` when Redis forgets it.
+
+Decision:
+- `infra/redis_ratelimit.py::RedisRateLimitStore(client, prefix)` fits the
+  `RateLimitStore` Protocol (ADR 0019), so the middleware, `decide` and the
+  `Ratelimit-*` headers don't change. An empty prefix raises, like `RedisStore`.
+- `hit(key, window_seconds)` sends three plain commands in one `MULTI` / `EXEC`
+  (`pipeline(transaction=True)`): `SET key 0 PX <window ms> NX` (only creates the
+  key and its expiry when it is missing), `INCR key` (always adds 1 and keeps the
+  expiry) and `PTTL key`. No branch is needed, so no Lua script. The reply gives
+  `Hit(count, reset_after=pttl / 1000)`. A window below 1 raises before anything
+  is sent, with the same message as `MemoryRateLimitStore`.
+- `api/app.py::RATE_LIMIT_STORE_PREFIX = "ratelimit"`. The rule name is already in
+  the key, so one store covers all three rules: `ratelimit:api:<hash>`,
+  `ratelimit:tunnel:<hash>`, `ratelimit:session:<hash>`. The value is the count as
+  text (`"3"`), and the key expires when the window ends.
+- The lifespan hands the same client to both stores; without `API_REDIS_URL` both
+  stay in memory.
+
+Consequences:
+- The window is the same fixed window as `MemoryRateLimitStore`: it starts at the
+  first hit, later hits never move its end, and blocked requests still count.
+- cobalt's script resets a key that has no expiry (`PTTL` -1). Ours never creates
+  one, because only `SET ... PX ... NX` creates keys.
+- The counters survive a restart and are shared by every worker, but the key is
+  `rate_key(group, salt=...)` and the salt is still random per process, so two
+  workers (or one restarted process) still count the same client under different
+  keys. Item 3b shares the salt (open question 51).
+- If Redis goes down after startup, `hit` raises and `POST /` answers through the
+  generic handler, like the tunnel store.
