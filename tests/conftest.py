@@ -8,7 +8,7 @@ from collections.abc import Iterator
 import pytest
 
 # Every environment variable that api/settings.py reads (Phase 7, items 1, 2c, 3c, 4b,
-# 5a, and CORS).
+# 5a, and CORS) and Phase 8 (item 2a).
 SETTINGS_VARIABLES = (
     "CORS_WILDCARD",
     "CORS_URL",
@@ -22,6 +22,7 @@ SETTINGS_VARIABLES = (
     "MAX_FFMPEG_PROCESSES",
     "FFMPEG_BINARY",
     "TUNNEL_HMAC_KEY",
+    "API_REDIS_URL",
     "RATELIMIT_WINDOW",
     "RATELIMIT_MAX",
     "TUNNEL_RATELIMIT_WINDOW",

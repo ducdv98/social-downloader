@@ -115,7 +115,7 @@ Take one step per session. Tick boxes as you go.
 **Concepts:** Docker multi-stage builds, non-root containers, uvicorn workers, shared state across workers.
 
 - [x] Dockerfile (with ffmpeg, a non-root user and a healthcheck; ADR 0025)
-- [ ] docker-compose with Redis
+- [x] docker-compose with Redis (tunnel records in Redis through one shared client; ADR 0026)
 - [ ] Multiple workers sharing secrets and state through Redis and config
 - [ ] Load-test smoke check
 

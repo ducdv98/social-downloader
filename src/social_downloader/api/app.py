@@ -89,6 +89,8 @@ from social_downloader.infra.key_source import (
 )
 from social_downloader.infra.memory_ratelimit import MemoryRateLimitStore
 from social_downloader.infra.memory_store import MemoryStore
+from social_downloader.infra.redis_client import connect_redis
+from social_downloader.infra.redis_store import RedisStore
 from social_downloader.infra.turnstile import verify_turnstile
 from social_downloader.services.resolve import resolve
 from social_downloader.services.tunnel import (
@@ -113,6 +115,8 @@ TRUSTED_PROXIES: Final[tuple[str, ...]] = (
     "192.168.0.0/16",
     "fc00::/7",  # unique local
 )
+
+TUNNEL_STORE_PREFIX: Final = "streams"
 
 type Resolver = Callable[[ApiRequest, Extracted], Awaitable[tuple[int, ResponseModel]]]
 
@@ -283,11 +287,17 @@ _START_TIME = str(time.time_ns() // 1_000_000)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings = Settings()
-    async with create_http_client() as client:
+    async with create_http_client() as client, contextlib.AsyncExitStack() as stack:
         app.state.settings = settings
         app.state.http_client = client
         app.state.extractors = build_registry(client)
-        app.state.tunnel_store = MemoryStore()
+        if settings.api_redis_url is not None:
+            redis = await stack.enter_async_context(
+                connect_redis(str(settings.api_redis_url))
+            )
+            app.state.tunnel_store = RedisStore(redis, prefix=TUNNEL_STORE_PREFIX)
+        else:
+            app.state.tunnel_store = MemoryStore()
         app.state.hmac_key = (
             settings.tunnel_hmac_key.get_secret_value().encode()
             if settings.tunnel_hmac_key is not None

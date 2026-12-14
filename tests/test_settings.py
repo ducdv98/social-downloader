@@ -515,6 +515,98 @@ def test_repr_and_str_hide_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
     assert LONG_KEY not in str(settings)
 
 
+# --- API_REDIS_URL (Phase 8, item 2a) ---------------------------------------------
+#
+# cobalt: redisURL: env.API_REDIS_URL (core/env.js line 112), a plain string that
+# createClient() parses later. RedisDsn checks it at startup instead: only redis://
+# and rediss:// (Redis over TLS), and it fills in the default host, port and
+# database number ("/0"). Unset (or empty), the tunnel store stays in memory.
+REDIS_PASSWORD = "s3cret-redis-pass"
+
+
+def test_redis_is_off_by_default() -> None:
+    assert Settings().api_redis_url is None
+
+
+# (raw value, str() of the parsed URL)
+REDIS_URL_CASES = [
+    pytest.param(
+        "redis://redis:6379/0", "redis://redis:6379/0", id="compose service name"
+    ),
+    pytest.param("redis://redis", "redis://redis:6379/0", id="port and db filled in"),
+    pytest.param("redis://localhost/3", "redis://localhost:6379/3", id="db number 3"),
+    pytest.param(
+        "redis://cache.example:6380/1",
+        "redis://cache.example:6380/1",
+        id="other port",
+    ),
+    pytest.param(
+        "rediss://:pw@cache.example:6380/2",
+        "rediss://:pw@cache.example:6380/2",
+        id="tls with a password",
+    ),
+    pytest.param(
+        "redis://default:pw@redis:6379/0",
+        "redis://default:pw@redis:6379/0",
+        id="user and password (Redis 6 ACL)",
+    ),
+    pytest.param("redis://", "redis://localhost:6379/0", id="bare scheme: localhost"),
+]
+
+
+@pytest.mark.parametrize(("raw", "expected"), REDIS_URL_CASES)
+def test_reads_the_redis_url(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: str
+) -> None:
+    monkeypatch.setenv("API_REDIS_URL", raw)
+    assert str(Settings().api_redis_url) == expected
+
+
+# (raw value). Each one stops the startup; cobalt would only fail at the first
+# request that touches the store.
+BAD_REDIS_URL_CASES = [
+    pytest.param("http://redis:6379/0", id="http scheme"),
+    pytest.param("unix:///run/redis.sock", id="unix socket scheme"),
+    pytest.param("redis:6379", id="no //"),
+    pytest.param("redis-host:6379", id="no scheme"),
+    pytest.param("redis://redis:99999/0", id="port out of range"),
+    pytest.param("redis://:pw@", id="password but no host"),
+]
+
+
+@pytest.mark.parametrize("raw", BAD_REDIS_URL_CASES)
+def test_rejects_a_bad_redis_url(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    monkeypatch.setenv("API_REDIS_URL", raw)
+    with pytest.raises(ValidationError, match="api_redis_url"):
+        Settings()
+
+
+def test_an_empty_redis_url_is_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    # `API_REDIS_URL=` in a .env file or a compose file means "off", as in cobalt.
+    monkeypatch.setenv("API_REDIS_URL", "")
+    assert Settings().api_redis_url is None
+
+
+def test_repr_and_str_hide_the_redis_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The URL can carry a password, so Field(repr=False) leaves the whole field out.
+    monkeypatch.setenv("API_REDIS_URL", f"redis://:{REDIS_PASSWORD}@redis:6379/0")
+    settings = Settings()
+    assert REDIS_PASSWORD not in repr(settings)
+    assert REDIS_PASSWORD not in str(settings)
+    assert "api_redis_url" not in repr(settings)
+
+
+def test_the_redis_url_error_does_not_show_the_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # hide_input_in_errors=True (already on the model) keeps the raw value out.
+    monkeypatch.setenv("API_REDIS_URL", f"http://:{REDIS_PASSWORD}@redis:6379/0")
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+    assert REDIS_PASSWORD not in str(caught.value)
+    assert REDIS_PASSWORD not in repr(caught.value)
+
+
 # --- API_KEY_URL and API_AUTH_REQUIRED (Phase 7, item 3c-1) ---------------------
 #
 # cobalt: core/env.js lines 110-111.

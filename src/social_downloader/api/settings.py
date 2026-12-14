@@ -6,6 +6,7 @@ from pydantic import (
     Field,
     HttpUrl,
     PositiveInt,
+    RedisDsn,
     SecretStr,
     StringConstraints,
     field_validator,
@@ -55,6 +56,9 @@ class Settings(BaseSettings):
     max_ffmpeg_processes: PositiveInt = MAX_FFMPEG_PROCESSES
     ffmpeg_binary: Annotated[str, StringConstraints(min_length=1)] = FFMPEG_BINARY
     tunnel_hmac_key: SecretStr | None = None
+    api_redis_url: Annotated[RedisDsn | None, Field(repr=False)] = (
+        None  # env: API_REDIS_URL
+    )
 
     ratelimit_window: PositiveInt = RATELIMIT_WINDOW_SECONDS
     ratelimit_max: PositiveInt = RATELIMIT_MAX
@@ -141,7 +145,12 @@ class Settings(BaseSettings):
         return str(self.cors_url).removesuffix("/")
 
     @field_validator(
-        "turnstile_sitekey", "turnstile_secret", "jwt_secret", "cors_url", mode="before"
+        "turnstile_sitekey",
+        "turnstile_secret",
+        "jwt_secret",
+        "cors_url",
+        "api_redis_url",
+        mode="before",
     )
     @classmethod
     def _empty_is_unset(cls, value: object) -> object:

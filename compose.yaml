@@ -1,0 +1,30 @@
+name: social-downloader
+
+services:
+  api:
+    build: .
+    image: social-downloader:local
+    init: true                 # tini as process 1: forwards signals, reaps ffmpeg children
+    read_only: true            # the app writes nothing to disk (ADR 0025)
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9000:9000"  # this machine only; a reverse proxy faces the internet
+    environment:
+      API_URL: "http://localhost:9000/"   # base of every tunnel link
+      API_REDIS_URL: "redis://redis:6379/0"
+      TUNNEL_HMAC_KEY: "${TUNNEL_HMAC_KEY:?set TUNNEL_HMAC_KEY in .env (python -c 'import secrets; print(secrets.token_hex(32))')}"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  redis:
+    image: redis:8.2-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]  # no persistence
+    restart: unless-stopped
+    # no "ports": only containers on this network can reach Redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
