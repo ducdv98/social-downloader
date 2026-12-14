@@ -55,12 +55,15 @@ class FakeRedisFactory:
     """
 
     down: bool = False
+    # Set it to give every client the same server: one Redis that outlives a
+    # restart of the API (item 3b). None gives each client a new, empty server.
+    server: FakeServer | None = None
     calls: list[tuple[str, dict[str, object]]] = field(default_factory=list)
     clients: list[SpyRedis] = field(default_factory=list)
 
     def __call__(self, url: str, **kwargs: object) -> SpyRedis:
         self.calls.append((url, kwargs))
-        server = FakeServer()
+        server = self.server if self.server is not None else FakeServer()
         server.connected = not self.down
         client = SpyRedis(server=server)
         self.clients.append(client)
@@ -320,6 +323,60 @@ def test_without_api_redis_url_nothing_reaches_redis(
     with TestClient(app, client=("203.0.113.7", 50000)) as c:
         c.post("/", json={"url": "https://example.com"}, headers=JSON_HEADERS)
     assert factory.clients == []
+
+
+# --- the lifespan: the shared rate salt (item 3b) -------------------------------------
+#
+# Two TestClient startups on one fake Redis stand for the API before and after a
+# restart (or for two workers). The counter only continues when both use the same
+# salt, because the key is ratelimit:api:<hmac(ip, salt)>.
+
+RATE_SALT = "rate-salt-long-enough-0123456789abcd"  # 36 bytes
+CLIENT = ("203.0.113.7", 50000)
+
+
+def _post_once() -> str:
+    """Start the app, send one POST /, stop the app; return Ratelimit-Remaining."""
+    with TestClient(app, client=CLIENT) as c:
+        response = c.post(
+            "/", json={"url": "https://example.com"}, headers=JSON_HEADERS
+        )
+    # TestClient's response type reaches mypy as Any; str() makes it a str.
+    return str(response.headers["Ratelimit-Remaining"])
+
+
+def _rate_limit_keys(server: FakeServer) -> list[bytes]:
+    keys: list[bytes] = []
+
+    async def scenario() -> None:
+        found = await FakeAsyncRedis(server=server).keys("ratelimit:*")
+        keys.extend(key for key in found if isinstance(key, bytes))
+
+    _run(scenario)
+    return keys
+
+
+def test_with_rate_salt_the_count_continues_after_a_restart(
+    monkeypatch: pytest.MonkeyPatch, factory: FakeRedisFactory
+) -> None:
+    factory.server = FakeServer()
+    monkeypatch.setenv("API_REDIS_URL", URL)
+    monkeypatch.setenv("RATE_SALT", RATE_SALT)
+    assert _post_once() == "19"
+    assert _post_once() == "18"
+    assert _post_once() == "17"
+    assert len(_rate_limit_keys(factory.server)) == 1
+
+
+def test_without_rate_salt_a_restart_counts_from_zero(
+    monkeypatch: pytest.MonkeyPatch, factory: FakeRedisFactory
+) -> None:
+    # The gap 3b closes: a new random salt gives the same client a new key.
+    factory.server = FakeServer()
+    monkeypatch.setenv("API_REDIS_URL", URL)
+    assert _post_once() == "19"
+    assert _post_once() == "19"
+    assert len(_rate_limit_keys(factory.server)) == 2
 
 
 # --- the lifespan: startup and shutdown -----------------------------------------------

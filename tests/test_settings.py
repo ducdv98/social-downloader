@@ -607,6 +607,88 @@ def test_the_redis_url_error_does_not_show_the_password(
     assert REDIS_PASSWORD not in repr(caught.value)
 
 
+# --- RATE_SALT (Phase 8, item 3b) ------------------------------------------------
+#
+# cobalt: the primary process makes rateSalt = randomBytes(64) and sends it to every
+# worker (security/secrets.js lines 4-20), so it is new on every start. uvicorn
+# workers can't send each other values, so the salt comes from the environment,
+# like TUNNEL_HMAC_KEY (ADR 0027). It is the key of the HMAC in rate_key, so it
+# needs the same minimum length: HMAC_KEY_MIN_BYTES (32 bytes).
+RATE_SALT = "rate-salt-long-enough-0123456789abcd"  # 36 bytes
+SHORT_RATE_SALT = "short-salt"  # 10 bytes
+
+
+def test_rate_salt_is_off_by_default() -> None:
+    assert Settings().rate_salt is None
+
+
+def test_reads_the_rate_salt(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RATE_SALT", RATE_SALT)
+    salt = Settings().rate_salt
+    assert isinstance(salt, SecretStr)
+    assert salt.get_secret_value() == RATE_SALT
+
+
+def test_rate_salt_of_exactly_the_minimum_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RATE_SALT", "s" * HMAC_KEY_MIN_BYTES)
+    assert Settings().rate_salt is not None
+
+
+def test_rejects_a_rate_salt_one_byte_too_short(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RATE_SALT", "s" * (HMAC_KEY_MIN_BYTES - 1))
+    with pytest.raises(ValidationError, match="rate_salt"):
+        Settings()
+
+
+def test_rejects_an_empty_rate_salt(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Not "unset": RATE_SALT= in a .env file is a mistake, the same as
+    # TUNNEL_HMAC_KEY=. compose's ${RATE_SALT:?...} refuses it too.
+    monkeypatch.setenv("RATE_SALT", "")
+    with pytest.raises(ValidationError, match="rate_salt"):
+        Settings()
+
+
+def test_rate_salt_length_counts_bytes_not_characters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # "é" is 2 bytes in UTF-8: 16 characters are 32 bytes, which is enough.
+    monkeypatch.setenv("RATE_SALT", "é" * (HMAC_KEY_MIN_BYTES // 2))
+    assert Settings().rate_salt is not None
+
+
+def test_the_error_does_not_show_the_rate_salt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RATE_SALT", SHORT_RATE_SALT)
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+    assert SHORT_RATE_SALT not in str(caught.value)
+    assert SHORT_RATE_SALT not in repr(caught.value)
+
+
+def test_repr_and_str_hide_the_rate_salt(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RATE_SALT", RATE_SALT)
+    settings = Settings()
+    assert RATE_SALT not in repr(settings)
+    assert RATE_SALT not in str(settings)
+
+
+def test_rate_salt_and_hmac_key_are_separate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Option B of ADR 0027 (derive the salt from TUNNEL_HMAC_KEY) was not taken:
+    # setting one of them never sets the other.
+    monkeypatch.setenv("RATE_SALT", RATE_SALT)
+    assert Settings().tunnel_hmac_key is None
+    monkeypatch.delenv("RATE_SALT")
+    monkeypatch.setenv("TUNNEL_HMAC_KEY", LONG_KEY)
+    assert Settings().rate_salt is None
+
+
 # --- API_KEY_URL and API_AUTH_REQUIRED (Phase 7, item 3c-1) ---------------------
 #
 # cobalt: core/env.js lines 110-111.

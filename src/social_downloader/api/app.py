@@ -310,7 +310,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             else secrets.token_bytes(HMAC_KEY_MIN_BYTES)
         )
         app.state.ffmpeg_slots = FfmpegSlots(settings.max_ffmpeg_processes)
-        app.state.rate_salt = secrets.token_bytes(RATE_SALT_BYTES)
+        app.state.rate_salt = (
+            settings.rate_salt.get_secret_value().encode()
+            if settings.rate_salt is not None
+            else secrets.token_bytes(RATE_SALT_BYTES)
+        )
 
         reload_task: asyncio.Task[None] | None = None
         if settings.api_key_url is not None:

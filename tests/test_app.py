@@ -1990,6 +1990,41 @@ def test_each_startup_starts_counting_again(small_limits: None) -> None:
         assert app.state.rate_salt != first_salt
 
 
+# RATE_SALT (Phase 8, item 3b): the salt comes from the setting when it is set.
+RATE_SALT = "rate-salt-long-enough-0123456789abcd"  # 36 bytes
+
+
+def test_with_rate_salt_the_lifespan_uses_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RATE_SALT", RATE_SALT)
+    with TestClient(app):
+        assert app.state.rate_salt == RATE_SALT.encode()
+
+
+def test_with_rate_salt_every_startup_gets_the_same_salt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two startups stand for two workers, or one process before and after a
+    # restart: both must give one client the same rate key.
+    monkeypatch.setenv("RATE_SALT", RATE_SALT)
+    with TestClient(app):
+        first_salt = app.state.rate_salt
+        first_key = rate_key("203.0.113.7", salt=first_salt)
+    with TestClient(app):
+        assert app.state.rate_salt == first_salt
+        assert rate_key("203.0.113.7", salt=app.state.rate_salt) == first_key
+
+
+def test_rate_salt_and_hmac_key_stay_different(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hmac_key = "tunnel-hmac-key-long-enough-0123456789"
+    monkeypatch.setenv("RATE_SALT", RATE_SALT)
+    monkeypatch.setenv("TUNNEL_HMAC_KEY", hmac_key)
+    with TestClient(app):
+        assert app.state.rate_salt == RATE_SALT.encode()
+        assert app.state.hmac_key == hmac_key.encode()
+
+
 def _store_probe(
     store: Annotated[RateLimitStore, Depends(get_rate_limit_store)],
 ) -> dict[str, str]:
