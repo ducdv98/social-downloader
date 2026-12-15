@@ -94,3 +94,55 @@ Option 4.
   downloads (two sockets each) to each worker (idle 8 and 7 sockets, then 16 and
   15). `startTime` can't tell the workers apart: both imported `api.app` in the
   same millisecond.
+
+## Amendment (2026-12-15): `TCP_NODELAY` on the listening socket (Phase 8, item 4)
+The load check (ADR 0029) found that with two workers every request on a reused
+connection took about 43 ms, against 0.3 ms with one worker. The cause:
+
+- With `workers > 1`, `uvicorn.run` binds the socket in `Config.bind_socket()`
+  with `socket.socket(family=family)`, so the Python object's `proto` is 0 (the
+  kernel still picks TCP). An accepted socket copies it
+  (`socket.py`: `socket(self.family, self.type, self.proto, fileno=fd)`).
+- asyncio turns Nagle off only when the label says TCP
+  (`asyncio/base_events.py`, `_set_nodelay`: `sock.proto == socket.IPPROTO_TCP`),
+  so it skips every connection. With one worker asyncio binds the socket itself
+  from `getaddrinfo`, `proto` is 6, and the option is set.
+- uvicorn writes the headers and the body as two writes
+  (`protocols/http/h11_impl.py`). With Nagle on, the body waits for the ACK of
+  the headers, and the client delays its ACK by up to 40 ms. A new connection is
+  fast because Linux acknowledges at once at the start of a connection.
+
+cobalt never needed this: Node's `http.createServer` turns Nagle off on every
+connection by default (`noDelay: true`).
+
+Options: set the option on the listening socket in `main()` (chosen); one
+worker per container behind a reverse proxy (changes the deployment model);
+accept and document it (a proxy without upstream keep-alive hides it).
+
+Decision:
+- `__main__.py::build_config(settings)` returns the `uvicorn.Config` with the
+  same six options as before (`factory`, `workers`, `host`, `port`,
+  `log_config=None`, `access_log=False`).
+- `__main__.py::bind_listener(config)` calls `config.bind_socket()` and sets
+  `TCP_NODELAY` on the listening socket. Accepted sockets inherit it (checked on
+  Linux and macOS).
+- `__main__.py::serve(config)` does `uvicorn.run`'s last steps itself: with
+  `workers > 1`, `Multiprocess(config, sockets=[sock]).run()`; otherwise
+  `uvicorn.Server(config).run(sockets=[sock])`, a swallowed `KeyboardInterrupt`,
+  and `sys.exit(STARTUP_FAILURE)` (3) when the server never started. One worker
+  uses the same socket, so neither path depends on asyncio's check.
+- `main()` is `configure_logging()`, `Settings()`, `serve(build_config(settings))`;
+  it no longer calls `uvicorn.run`.
+
+Consequences:
+- `serve()` depends on `uvicorn.supervisors.Multiprocess` (in `__all__`, not
+  documented) and on `Server.run(sockets=...)`. A uvicorn upgrade could change
+  them; `tests/test_main.py` and the load check would catch it (open question 62).
+- `tests/test_main.py::test_uvicorn_alone_binds_a_socket_without_tcp_nodelay`
+  documents the bug; when it fails, uvicorn sets the option itself and
+  `bind_listener` may be dropped.
+- Checked on 2026-12-15 in compose with two workers: a raw keep-alive request
+  went from 43.9 ms to 0.3 ms, `/health` at 50 in flight inside the container
+  from 404 to 1510 requests per second, and the startup still logs
+  `Uvicorn running on http://0.0.0.0:9000` and `Started parent process`.
+  3185 tests green (1 skipped), ruff and mypy clean.

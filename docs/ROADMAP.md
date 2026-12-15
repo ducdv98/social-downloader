@@ -117,7 +117,7 @@ Take one step per session. Tick boxes as you go.
 - [x] Dockerfile (with ffmpeg, a non-root user and a healthcheck; ADR 0025)
 - [x] docker-compose with Redis (tunnel records in Redis through one shared client; ADR 0026)
 - [x] Multiple workers sharing secrets and state through Redis and config (3a: rate-limit counters in Redis; 3b: shared rate salt from `RATE_SALT`, ADR 0027; 3c: `API_INSTANCE_COUNT` workers through uvicorn's supervisor and an app factory, ADR 0028)
-- [ ] Load-test smoke check
+- [x] Load-test smoke check (`python -m social_downloader.loadcheck`, ADR 0029; it found the missing `TCP_NODELAY` with several workers, fixed in the ADR 0028 item 4 amendment)
 
 ## Phase 9: Hard extractors (stretch)
 
