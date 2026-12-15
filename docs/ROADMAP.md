@@ -125,6 +125,7 @@ Take one step per session. Tick boxes as you go.
 **Concepts:** client emulation, signature deciphering, HLS playlists, cookies and proxies, IP rotation.
 **Reference:** `services/youtube.js`, `services/instagram.js`, `stream/internal-hls.js`.
 
+- [x] Facebook (page HTML, `browser_native_hd_url` / `browser_native_sd_url` → redirect; `fb.watch` and `?v=` aliases; short links; cobalt `services/facebook.js`). Added and done on 2026-12-15 as a warm-up before the hard services: 9.1a path percent-encoding (ADR 0003 amendment), 9.1b config and aliases, 9.1c extractor (ADR 0030), 9.1d `fb.watch` short links (ADR 0031)
 - [ ] Instagram
 - [ ] Reddit (OAuth, separate audio track → merge)
 - [ ] YouTube (via a library such as `yt-dlp` internals or `pytubefix`; research first)

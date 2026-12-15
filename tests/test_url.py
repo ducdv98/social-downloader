@@ -9,6 +9,8 @@ from social_downloader.domain.url import (
     compile_pattern,
     extract,
     get_host_if_valid,
+    normalize_url,
+    percent_encode_path,
 )
 
 # (input, expected). Rows with expected == input must stay unchanged.
@@ -136,6 +138,66 @@ ALIAS_CASES = [
         "https://music.youtube.com/shorts/abc",
         "https://youtube.com/watch?v=abc",
         id="shorts on music subdomain",
+    ),
+    pytest.param(
+        "https://web.facebook.com/watch/?v=883839773514682&ref=sharing",
+        "https://web.facebook.com/user/videos/883839773514682",
+        id="fb watch page",
+    ),
+    pytest.param(
+        "https://www.facebook.com/watch/?ref=sharing&v=883839773514682",
+        "https://web.facebook.com/user/videos/883839773514682",
+        id="fb ?v= after another key",
+    ),
+    pytest.param(
+        "https://fb.watch/abc123/",
+        "https://web.facebook.com/_shortLink/abc123",
+        id="fb.watch short link",
+    ),
+    pytest.param(
+        "https://fb.watch/abc123/?v=1",
+        "https://web.facebook.com/user/videos/1",
+        id="fb ?v= wins over short link",
+    ),
+    pytest.param(
+        "https://fb.com/watch?v=1",
+        "https://web.facebook.com/user/videos/1",
+        id="fb.com ?v=",
+    ),
+    pytest.param(
+        "https://m.facebook.com/watch?v=1+2",
+        "https://web.facebook.com/user/videos/1%202",
+        id="fb ?v= re-encoded",
+    ),
+    pytest.param(
+        "https://fb.watch",
+        "https://web.facebook.com/_shortLink/",
+        id="fb.watch without path",
+    ),
+    pytest.param(
+        "https://www.facebook.com/watch/?v=&v=1",
+        "https://www.facebook.com/watch/?v=&v=1",
+        id="fb first v empty",
+    ),
+    pytest.param(
+        "https://www.facebook.com/reel/730293269054758?mibextid=abc",
+        "https://www.facebook.com/reel/730293269054758?mibextid=abc",
+        id="fb other query key not aliased",
+    ),
+    pytest.param(
+        "https://www.fb.watch/abc",
+        "https://www.fb.watch/abc",
+        id="www.fb.watch not aliased",
+    ),
+    pytest.param(
+        "https://facebook.com/reel/1",
+        "https://facebook.com/reel/1",
+        id="fb reel unchanged",
+    ),
+    pytest.param(
+        "https://example.com/?v=1",
+        "https://example.com/?v=1",
+        id="?v= on other hosts",
     ),
 ]
 
@@ -443,6 +505,49 @@ TESTER_CASES = [
     ),
     pytest.param("tiktok", {}, False, id="tiktok no params"),
     pytest.param("tiktok", {"user": "@u"}, False, id="tiktok user only"),
+    pytest.param("facebook", {"shortLink": "a" * 11}, True, id="fb shortLink at limit"),
+    pytest.param(
+        "facebook", {"shortLink": "a" * 12}, False, id="fb shortLink over limit"
+    ),
+    pytest.param(
+        "facebook",
+        {"username": "u" * 30, "id": "1" * 50},
+        True,
+        id="fb username passes alone (cobalt)",
+    ),
+    pytest.param(
+        "facebook",
+        {"username": "u" * 31, "id": "1" * 21},
+        False,
+        id="fb all over limit",
+    ),
+    pytest.param(
+        "facebook",
+        {"username": "u" * 31, "caption": "c" * 255, "id": "1" * 21},
+        True,
+        id="fb caption at limit",
+    ),
+    pytest.param(
+        "facebook",
+        {"username": "u" * 31, "caption": "c" * 256, "id": "1" * 21},
+        False,
+        id="fb caption over limit",
+    ),
+    pytest.param("facebook", {"id": "1" * 20}, True, id="fb id at limit"),
+    pytest.param("facebook", {"id": "1" * 21}, False, id="fb id over limit"),
+    pytest.param(
+        "facebook", {"shareType": "r", "id": "a" * 20}, True, id="fb share at limit"
+    ),
+    pytest.param(
+        "facebook", {"shareType": "rr", "id": "a"}, False, id="fb shareType too long"
+    ),
+    pytest.param(
+        "facebook",
+        {"shareType": "r", "id": "a" * 21},
+        False,
+        id="fb share id over limit",
+    ),
+    pytest.param("facebook", {}, False, id="fb empty"),
 ]
 
 
@@ -924,3 +1029,154 @@ def _run(url: str) -> Extracted | ExtractError:
 @pytest.mark.parametrize(("url", "expected"), PIPELINE_CASES)
 def test_pipeline(url: str, expected: Extracted | ExtractError) -> None:
     assert _run(url) == expected
+
+
+# The expected values match what node's new URL() gives for the same path.
+_CAPTION = "𝐒𝐞𝐛𝐚𝐬𝐤𝐨𝐦-𝐟𝐮𝐥𝐥"
+_CAPTION_ENCODED = (
+    "%F0%9D%90%92%F0%9D%90%9E%F0%9D%90%9B%F0%9D%90%9A%F0%9D%90%AC"
+    "%F0%9D%90%A4%F0%9D%90%A8%F0%9D%90%A6-%F0%9D%90%9F%F0%9D%90%AE"
+    "%F0%9D%90%A5%F0%9D%90%A5"
+)
+
+ENCODE_PATH_CASES = [
+    pytest.param(
+        f"https://web.facebook.com/wood57/videos/{_CAPTION}/883839773514682",
+        f"https://web.facebook.com/wood57/videos/{_CAPTION_ENCODED}/883839773514682",
+        id="unicode caption",
+    ),
+    pytest.param(
+        "https://twitter.com/a b/status/1",
+        "https://twitter.com/a%20b/status/1",
+        id="space",
+    ),
+    pytest.param(
+        'https://x.com/a"b<c>d`e{f}g^h',
+        "https://x.com/a%22b%3Cc%3Ed%60e%7Bf%7Dg%5Eh",
+        id="encode set",
+    ),
+    pytest.param(
+        "https://x.com/!$&'()*+,;=:@[]|",
+        "https://x.com/!$&'()*+,;=:@[]|",
+        id="safe characters kept",
+    ),
+    pytest.param(
+        "https://x.com/a%20b/%zz",
+        "https://x.com/a%20b/%zz",
+        id="escapes kept",
+    ),
+    pytest.param(
+        "https://youtube.com/watch?v=a b#x y",
+        "https://youtube.com/watch?v=a b#x y",
+        id="query and fragment untouched",
+    ),
+    pytest.param(
+        "https://facebook.com",
+        "https://facebook.com",
+        id="no path",
+    ),
+]
+
+
+@pytest.mark.parametrize(("url", "expected"), ENCODE_PATH_CASES)
+def test_percent_encode_path(url: str, expected: str) -> None:
+    assert percent_encode_path(url) == expected
+
+
+NORMALIZE_CASES = [
+    pytest.param(
+        "  https//twitter.com/a b/status/1  ",
+        "https://twitter.com/a%20b/status/1",
+        id="strip, typo, then encode",
+    ),
+    pytest.param(
+        # cobalt encodes first, then aliasURL escapes the "%" again with
+        # encodeURIComponent(parts[1]); our alias_url does the same with quote.
+        "https://youtu.be/ü",
+        "https://youtube.com/watch?v=%25C3%25BC",
+        id="encode before alias (same as cobalt)",
+    ),
+]
+
+
+@pytest.mark.parametrize(("url", "expected"), NORMALIZE_CASES)
+def test_normalize_url(url: str, expected: str) -> None:
+    assert normalize_url(url) == expected
+
+
+_FB_UNSUPPORTED = ExtractError(ErrorCode.LINK_UNSUPPORTED, {"service": "facebook"})
+
+# The first five rows are cobalt's own test links (api/src/util/tests/facebook.json).
+# normalize_url, not _run: the caption row needs percent_encode_path.
+FACEBOOK_CASES = [
+    pytest.param(
+        "https://web.facebook.com/100071784061914/videos/588631943886661/",
+        Extracted("facebook", {"username": "100071784061914", "id": "588631943886661"}),
+        id="video with username",
+    ),
+    pytest.param(
+        "https://web.facebook.com/watch/?v=883839773514682&ref=sharing",
+        Extracted("facebook", {"username": "user", "id": "883839773514682"}),
+        id="watch ?v=",
+    ),
+    pytest.param(
+        f"https://web.facebook.com/wood57/videos/{_CAPTION}/883839773514682",
+        Extracted(
+            "facebook",
+            {
+                "username": "wood57",
+                "caption": _CAPTION_ENCODED,
+                "id": "883839773514682",
+            },
+        ),
+        id="caption",
+    ),
+    pytest.param(
+        "https://web.facebook.com/reel/730293269054758",
+        Extracted("facebook", {"id": "730293269054758"}),
+        id="reel",
+    ),
+    pytest.param(
+        "https://web.facebook.com/share/r/JFZfPVgLkiJQmWrr/",
+        Extracted("facebook", {"shareType": "r", "id": "JFZfPVgLkiJQmWrr"}),
+        id="share link",
+    ),
+    pytest.param(
+        "https://www.facebook.com/reel/730293269054758?mibextid=abc",
+        Extracted("facebook", {"id": "730293269054758"}),
+        id="reel with a share query",
+    ),
+    pytest.param(
+        "https://fb.watch/abc123/",
+        Extracted("facebook", {"shortLink": "abc123"}),
+        id="fb.watch",
+    ),
+    pytest.param(
+        "https://m.facebook.com/reel/1",
+        Extracted("facebook", {"id": "1"}),
+        id="m subdomain",
+    ),
+    pytest.param(
+        "https://business.facebook.com/reel/1", _INVALID, id="other subdomain"
+    ),
+    pytest.param("https://www.fb.watch/abc", _INVALID, id="www.fb.watch"),
+    pytest.param(
+        "https://www.facebook.com/share/rr/abc",
+        _FB_UNSUPPORTED,
+        id="shareType too long",
+    ),
+    pytest.param(
+        f"https://www.facebook.com/reel/{'1' * 21}",
+        _FB_UNSUPPORTED,
+        id="reel id over limit",
+    ),
+    pytest.param("https://fb.watch", _FB_UNSUPPORTED, id="fb.watch without code"),
+    pytest.param(
+        "https://www.facebook.com/someone", _FB_UNSUPPORTED, id="profile page"
+    ),
+]
+
+
+@pytest.mark.parametrize(("url", "expected"), FACEBOOK_CASES)
+def test_facebook_pipeline(url: str, expected: Extracted | ExtractError) -> None:
+    assert extract(normalize_url(url)) == expected

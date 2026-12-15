@@ -800,7 +800,12 @@ def test_instance_info_lists_the_instance_services_even_with_a_key(
     # cobalt's serverInfo uses env.enabledServices; it never looks at a key.
     c = _start_services(start)
     response = c.get("/", headers={"authorization": _auth(ALL_KEY)})
-    assert response.json()["cobalt"]["services"] == ["twitter", "streamable", "tiktok"]
+    assert response.json()["cobalt"]["services"] == [
+        "twitter",
+        "streamable",
+        "tiktok",
+        "facebook",
+    ]
 
 
 # --- other routes are not affected ---------------------------------------------------

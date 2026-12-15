@@ -499,7 +499,7 @@ def test_instance_info_body(client: TestClient) -> None:
             "version": version("social-downloader"),
             "url": "",
             # the order of SERVICES in domain/url.py
-            "services": ["twitter", "youtube", "streamable", "tiktok"],
+            "services": ["twitter", "youtube", "streamable", "tiktok", "facebook"],
         },
         # no git info until Phase 8; cobalt sends {} when .git is missing
         "git": {},
@@ -1428,7 +1428,11 @@ def test_instance_info_lists_only_enabled_services(
     # cobalt: `services: [...env.enabledServices]` (core/api.js line 58). The
     # order stays the order of SERVICES.
     c = started(DISABLED_SERVICES="youtube,tiktok")
-    assert _instance_info(c)["cobalt"]["services"] == ["twitter", "streamable"]
+    assert _instance_info(c)["cobalt"]["services"] == [
+        "twitter",
+        "streamable",
+        "facebook",
+    ]
 
 
 def test_instance_info_shows_the_api_url(started: Callable[..., TestClient]) -> None:

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from social_downloader.api.app import app, get_extractors, lifespan
 from social_downloader.domain.extractor import Extractor
 from social_downloader.domain.url import SERVICES
+from social_downloader.extractors.facebook import FacebookExtractor
 from social_downloader.extractors.registry import build_registry
 from social_downloader.extractors.streamable import StreamableExtractor
 from social_downloader.extractors.tiktok import TikTokExtractor
@@ -48,6 +49,12 @@ def test_tiktok_entry_uses_the_given_client(client: httpx.AsyncClient) -> None:
 def test_twitter_entry_uses_the_given_client(client: httpx.AsyncClient) -> None:
     extractor = build_registry(client)["twitter"]
     assert isinstance(extractor, TwitterExtractor)
+    assert extractor.client is client
+
+
+def test_facebook_entry_uses_the_given_client(client: httpx.AsyncClient) -> None:
+    extractor = build_registry(client)["facebook"]
+    assert isinstance(extractor, FacebookExtractor)
     assert extractor.client is client
 
 

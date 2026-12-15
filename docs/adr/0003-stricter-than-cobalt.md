@@ -69,3 +69,33 @@ problem is, which "invalid body" does not.
 - Every unparseable or unknown link gives `link.invalid`, whichever parser step
   rejects it. `invalid_body` now only means a body shape or type problem.
 - The test row `url that urlsplit rejects` in `tests/test_app.py` guards this.
+
+## Amendment (2026-12-15): the path is percent-encoded the way `new URL()` does it
+
+**Context.** cobalt's `normalizeURL` (`processing/url.js` lines 184-190) starts with
+`new URL(...)`, which follows the WHATWG URL standard and escapes the path
+percent-encode set (space, `"`, `<`, `>`, `` ` ``, `{`, `}`, `^`, controls and all
+non-ASCII). So cobalt's patterns only ever see an ASCII path. `urlsplit` changes
+nothing, so the Facebook caption test link
+(`/wood57/videos/𝐒𝐞𝐛𝐚𝐬𝐤𝐨𝐦-𝐟𝐮𝐥𝐥/883839773514682`) failed `_CHARSET` and gave
+`link.unsupported`, while cobalt matches it (145 escaped characters, under the
+tester's `caption.length <= 255`).
+
+**Decision.** `normalize_url` calls `percent_encode_path` right after the `https//`
+fix and before `alias_url`, the same order as cobalt. It uses
+`quote(path, safe=_PATH_SAFE)` with `_PATH_SAFE = "!$%&'()*+,/:;=@[\\]|"`: every
+printable ASCII character outside the encode set. `%` stays safe, so existing
+escapes (and a broken `%zz`) are kept, as in the standard. The values were checked
+against Node 22's `new URL().pathname`.
+
+**Not ported** (no service needs them; each stays a small deviation): removing tabs
+and newlines inside the URL, turning `\` into `/`, resolving `.` and `..` segments,
+IDNA for Unicode hosts, and encoding the query (`clean_url` drops it or rebuilds it
+with `urlencode`).
+
+**Consequences.**
+- Pattern values and tester lengths are measured on the escaped text, as in cobalt.
+- Encoding before aliasing escapes `%` twice in an aliased value
+  (`youtu.be/ü` gives `watch?v=%25C3%25BC`), exactly like cobalt's
+  `encodeURIComponent(parts[1])`.
+- `ENCODE_PATH_CASES` and `NORMALIZE_CASES` in `tests/test_url.py` guard this.

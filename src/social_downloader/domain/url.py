@@ -10,6 +10,8 @@ from social_downloader.domain.errors import ErrorCode, ExtractError
 
 _EXTRACTOR = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
 
+FACEBOOK_ALIAS_KEYS = frozenset({"facebook", "fb"})
+FACEBOOK_SHORT_HOST = "fb.watch"
 TWITTER_ALT_HOSTS = frozenset({"x.com", "vxtwitter.com", "fixvx.com"})
 TWITTER_ALLOWED_SUBDOMAINS = frozenset({"mobile", "www", ""})
 YOUTUBE_WATCH_PREFIXES = frozenset({"shorts", "live"})
@@ -24,6 +26,9 @@ _ALWAYS_ALLOWED_SUBDOMAINS: frozenset[str] = frozenset({"www", ""})
 _PARAM_NAME = r":([a-zA-Z0-9]+)"
 _CHARSET = r"a-zA-Z0-9_~ %@.:-"
 _DIGITS = re.compile(r"[0-9]+")
+# ASCII characters that new URL() leaves unescaped in a path (WHATWG URL standard).
+# quote() never escapes letters, digits and "_.-~", so they are not listed.
+_PATH_SAFE = "!$%&'()*+,/:;=@[\\]|"
 
 
 def compile_pattern(pattern: str) -> re.Pattern[str]:
@@ -41,6 +46,19 @@ def compile_pattern(pattern: str) -> re.Pattern[str]:
             pieces.append(f"(?P<{chunk}>[{_CHARSET}]+)")
 
     return re.compile("".join(pieces))
+
+
+def _facebook_tester(pattern: dict[str, str]) -> bool:
+    return (
+        ("shortLink" in pattern and len(pattern["shortLink"]) <= 11)
+        or ("username" in pattern and len(pattern["username"]) <= 30)
+        or ("caption" in pattern and len(pattern["caption"]) <= 255)
+        or (
+            "id" in pattern
+            and len(pattern["id"]) <= 20
+            and ("shareType" not in pattern or len(pattern["shareType"]) == 1)
+        )
+    )
 
 
 def _patterns(*patterns: str) -> tuple[re.Pattern[str], ...]:
@@ -100,6 +118,17 @@ SERVICES: dict[str, ServiceConfig] = {
         ),
         subdomains=frozenset({"vt", "vm", "m", "t", "pro"}),
     ),
+    "facebook": ServiceConfig(
+        patterns=_patterns(
+            "_shortLink/:shortLink",
+            ":username/videos/:caption/:id",
+            ":username/videos/:id",
+            "reel/:id",
+            "share/:shareType/:id",
+        ),
+        tester=_facebook_tester,
+        subdomains=frozenset({"web", "m"}),
+    ),
 }
 
 
@@ -109,8 +138,18 @@ class Extracted:
     params: dict[str, str]
 
 
+def percent_encode_path(url: str) -> str:
+    parts = urlsplit(url)
+    path = quote(parts.path, safe=_PATH_SAFE)
+    return urlunsplit(parts._replace(path=path))
+
+
 def _youtube_watch_url(video_id: str) -> str:
     return f"https://youtube.com/watch?v={quote(video_id, safe='')}"
+
+
+def _facebook_video_url(video_id: str) -> str:
+    return percent_encode_path(f"https://web.facebook.com/user/videos/{video_id}")
 
 
 def _service_key(hostname: str | None) -> str:
@@ -154,6 +193,18 @@ def alias_url(url: str) -> str:
         and segments[2]
     ):
         return _youtube_watch_url(segments[2])
+
+    if service_key in FACEBOOK_ALIAS_KEYS:
+        values = [
+            value
+            for key, value in parse_qsl(parts.query, keep_blank_values=True)
+            if key == "v"
+        ]
+        if values and values[0]:
+            return _facebook_video_url(values[0])
+        if host == FACEBOOK_SHORT_HOST:
+            short_link = segments[1] if len(segments) >= 2 else ""
+            return f"https://web.facebook.com/_shortLink/{short_link}"
 
     return url
 
@@ -250,4 +301,5 @@ def normalize_url(url: str) -> str:
     if normalized.startswith("https//"):
         normalized = "https://" + normalized.removeprefix("https//")
 
+    normalized = percent_encode_path(normalized)
     return clean_url(alias_url(normalized))
