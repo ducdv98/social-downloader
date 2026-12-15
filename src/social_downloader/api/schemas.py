@@ -1,7 +1,15 @@
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StrictBool,
+    StringConstraints,
+)
 from pydantic.alias_generators import to_camel
+from pydantic.config import JsonDict
 
 from social_downloader.domain.options import (
     AudioBitrate,
@@ -17,6 +25,39 @@ from social_downloader.domain.options import (
 type LangCode = Annotated[
     str, StringConstraints(min_length=2, max_length=8, pattern=r"^[0-9a-zA-Z\-]+$")
 ]
+
+_NULL_SCHEMA: JsonDict = {"type": "null"}
+
+
+def wire_schema(schema: JsonDict, model: type[Any]) -> None:
+    """Make a response model's JSON Schema match what `_json` sends (ADR 0033).
+
+    `_json` dumps with `exclude_none=True`: a field whose default is None is a
+    value or missing, never null; every other field is always sent.
+    """
+    properties = schema["properties"]
+    if not isinstance(properties, dict) or not issubclass(model, BaseModel):
+        return
+    required: list[JsonValue] = []
+    for name, field in model.model_fields.items():
+        key = field.alias or name
+        if field.is_required() or field.default is not None:
+            required.append(key)
+            continue
+        # The default is None: on the wire this field is a value or missing.
+        props = properties[key]
+        if not isinstance(props, dict):
+            continue
+        props.pop("default", None)
+        variants = props.pop("anyOf")
+        if not isinstance(variants, list):
+            continue
+        kept = [variant for variant in variants if variant != _NULL_SCHEMA]
+        if len(kept) == 1 and isinstance(kept[0], dict):
+            props.update(kept[0])
+        else:
+            props["anyOf"] = kept
+    schema["required"] = required
 
 
 class ApiRequest(BaseModel):
@@ -44,7 +85,10 @@ class ApiRequest(BaseModel):
 
 class ResponseModel(BaseModel):
     model_config = ConfigDict(
-        alias_generator=to_camel, validate_by_name=True, serialize_by_alias=True
+        alias_generator=to_camel,
+        validate_by_name=True,
+        serialize_by_alias=True,
+        json_schema_extra=wire_schema,
     )
 
 
@@ -74,6 +118,7 @@ class PickerResponse(ResponseModel):
 
 
 class FileMetadata(BaseModel):
+    model_config = ConfigDict(json_schema_extra=wire_schema)
     album: str | None = None
     composer: str | None = None
     genre: str | None = None
@@ -133,6 +178,11 @@ type ApiResponse = Annotated[
     | PickerResponse
     | LocalProcessingResponse
     | ErrorResponse,
+    Field(discriminator="status"),
+]
+
+type SuccessResponse = Annotated[
+    RedirectResponse | TunnelResponse | PickerResponse | LocalProcessingResponse,
     Field(discriminator="status"),
 ]
 

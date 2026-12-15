@@ -6,7 +6,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from importlib import metadata
-from typing import Annotated, Final, assert_never
+from typing import Annotated, Any, Final, assert_never
 
 import httpx
 import structlog
@@ -32,6 +32,7 @@ from social_downloader.api.ratelimit import (
 from social_downloader.api.schemas import (
     ApiRequest,
     CobaltInfo,
+    ErrorResponse,
     GitInfo,
     HealthResponse,
     InstanceInfoResponse,
@@ -40,6 +41,7 @@ from social_downloader.api.schemas import (
     RedirectResponse,
     ResponseModel,
     SessionResponse,
+    SuccessResponse,
     TunnelResponse,
 )
 from social_downloader.api.settings import Settings
@@ -119,6 +121,8 @@ TRUSTED_PROXIES: Final[tuple[str, ...]] = (
 
 TUNNEL_STORE_PREFIX: Final = "streams"
 RATE_LIMIT_STORE_PREFIX: Final = "ratelimit"
+
+_ERROR_ANSWER: dict[str, Any] = {"model": ErrorResponse}
 
 type Resolver = Callable[[ApiRequest, Extracted], Awaitable[tuple[int, ResponseModel]]]
 
@@ -487,7 +491,10 @@ async def _generic_exception_handler(request: Request, exc: Exception) -> JSONRe
     return _json(*error_response(ApiErrorCode.GENERIC))
 
 
-@app.post("/")
+@app.post(
+    "/",
+    responses={200: {"model": SuccessResponse}, 400: _ERROR_ANSWER, 429: _ERROR_ANSWER},
+)
 async def process(
     request: ApiRequest,
     resolver: Annotated[Resolver, Depends(get_resolver)],
@@ -512,7 +519,10 @@ async def process(
     return _json(*await resolver(request, extracted_result))
 
 
-@app.post("/session")
+@app.post(
+    "/session",
+    responses={200: {"model": SessionResponse}, 400: _ERROR_ANSWER, 429: _ERROR_ANSWER},
+)
 async def create_session(
     request: Request,
     settings: Annotated[Settings, Depends(get_settings)],
@@ -581,7 +591,7 @@ async def tunnel(
             assert_never(result.plan.processing)
 
 
-@app.get("/")
+@app.get("/", responses={200: {"model": InstanceInfoResponse}})
 async def instance_info(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> JSONResponse:
@@ -602,6 +612,6 @@ async def instance_info(
     )
 
 
-@app.get("/health")
+@app.get("/health", responses={200: {"model": HealthResponse}})
 async def health() -> JSONResponse:
     return _json(200, HealthResponse())

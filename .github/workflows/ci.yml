@@ -76,3 +76,6 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: API types are current
+        run: pnpm api:types && git diff --exit-code src/api/openapi.gen.ts

@@ -1,0 +1,842 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "FastAPI",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/": {
+      "get": {
+        "summary": "Instance Info",
+        "operationId": "instance_info__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceInfoResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Process",
+        "operationId": "process__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/session": {
+      "post": {
+        "summary": "Create Session",
+        "operationId": "create_session_session_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tunnel": {
+      "get": {
+        "summary": "Tunnel",
+        "operationId": "tunnel_tunnel_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiRequest": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Url"
+          },
+          "audioBitrate": {
+            "$ref": "#/components/schemas/AudioBitrate",
+            "default": "128"
+          },
+          "audioFormat": {
+            "$ref": "#/components/schemas/AudioFormat",
+            "default": "mp3"
+          },
+          "downloadMode": {
+            "$ref": "#/components/schemas/DownloadMode",
+            "default": "auto"
+          },
+          "filenameStyle": {
+            "$ref": "#/components/schemas/FilenameStyle",
+            "default": "basic"
+          },
+          "youtubeVideoCodec": {
+            "$ref": "#/components/schemas/YoutubeVideoCodec",
+            "default": "h264"
+          },
+          "youtubeVideoContainer": {
+            "$ref": "#/components/schemas/YoutubeVideoContainer",
+            "default": "auto"
+          },
+          "videoQuality": {
+            "$ref": "#/components/schemas/VideoQuality",
+            "default": "1080"
+          },
+          "localProcessing": {
+            "$ref": "#/components/schemas/LocalProcessing",
+            "default": "disabled"
+          },
+          "youtubeDubLang": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LangCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subtitleLang": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LangCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disableMetadata": {
+            "type": "boolean",
+            "title": "Disablemetadata",
+            "default": false
+          },
+          "allowH265": {
+            "type": "boolean",
+            "title": "Allowh265",
+            "default": false
+          },
+          "convertGif": {
+            "type": "boolean",
+            "title": "Convertgif",
+            "default": true
+          },
+          "tiktokFullAudio": {
+            "type": "boolean",
+            "title": "Tiktokfullaudio",
+            "default": false
+          },
+          "alwaysProxy": {
+            "type": "boolean",
+            "title": "Alwaysproxy",
+            "default": false
+          },
+          "youtubeHLS": {
+            "type": "boolean",
+            "title": "Youtubehls",
+            "default": false
+          },
+          "youtubeBetterAudio": {
+            "type": "boolean",
+            "title": "Youtubebetteraudio",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "ApiRequest"
+      },
+      "AudioBitrate": {
+        "type": "string",
+        "enum": [
+          "320",
+          "256",
+          "128",
+          "96",
+          "64",
+          "8"
+        ]
+      },
+      "AudioFormat": {
+        "type": "string",
+        "enum": [
+          "best",
+          "mp3",
+          "ogg",
+          "wav",
+          "opus"
+        ]
+      },
+      "AudioInfo": {
+        "properties": {
+          "copy": {
+            "type": "boolean",
+            "title": "Copy"
+          },
+          "format": {
+            "type": "string",
+            "title": "Format"
+          },
+          "bitrate": {
+            "type": "string",
+            "title": "Bitrate"
+          },
+          "cover": {
+            "type": "boolean",
+            "title": "Cover"
+          },
+          "cropCover": {
+            "type": "boolean",
+            "title": "Cropcover"
+          }
+        },
+        "type": "object",
+        "required": [
+          "copy",
+          "format",
+          "bitrate"
+        ],
+        "title": "AudioInfo"
+      },
+      "CobaltInfo": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "startTime": {
+            "type": "string",
+            "title": "Starttime"
+          },
+          "turnstileSitekey": {
+            "type": "string",
+            "title": "Turnstilesitekey"
+          },
+          "services": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Services"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "url",
+          "startTime",
+          "services"
+        ],
+        "title": "CobaltInfo"
+      },
+      "DownloadMode": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "audio",
+          "mute"
+        ]
+      },
+      "ErrorContext": {
+        "properties": {
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "ErrorContext"
+      },
+      "ErrorInfo": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "context": {
+            "$ref": "#/components/schemas/ErrorContext"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "ErrorInfo"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "error",
+            "title": "Status",
+            "default": "error"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ErrorInfo"
+          },
+          "critical": {
+            "type": "boolean",
+            "title": "Critical"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "error"
+        ],
+        "title": "ErrorResponse"
+      },
+      "FileMetadata": {
+        "properties": {
+          "album": {
+            "type": "string",
+            "title": "Album"
+          },
+          "composer": {
+            "type": "string",
+            "title": "Composer"
+          },
+          "genre": {
+            "type": "string",
+            "title": "Genre"
+          },
+          "copyright": {
+            "type": "string",
+            "title": "Copyright"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "album_artist": {
+            "type": "string",
+            "title": "Album Artist"
+          },
+          "track": {
+            "type": "string",
+            "title": "Track"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "sublanguage": {
+            "type": "string",
+            "title": "Sublanguage"
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "FileMetadata"
+      },
+      "FilenameStyle": {
+        "type": "string",
+        "enum": [
+          "classic",
+          "pretty",
+          "basic",
+          "nerdy"
+        ]
+      },
+      "GitInfo": {
+        "properties": {
+          "commit": {
+            "type": "string",
+            "title": "Commit"
+          },
+          "branch": {
+            "type": "string",
+            "title": "Branch"
+          },
+          "remote": {
+            "type": "string",
+            "title": "Remote"
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "GitInfo"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status",
+            "default": "ok"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "HealthResponse"
+      },
+      "InstanceInfoResponse": {
+        "properties": {
+          "cobalt": {
+            "$ref": "#/components/schemas/CobaltInfo"
+          },
+          "git": {
+            "$ref": "#/components/schemas/GitInfo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cobalt",
+          "git"
+        ],
+        "title": "InstanceInfoResponse"
+      },
+      "LangCode": {
+        "type": "string",
+        "maxLength": 8,
+        "minLength": 2,
+        "pattern": "^[0-9a-zA-Z\\-]+$"
+      },
+      "LocalProcessing": {
+        "type": "string",
+        "enum": [
+          "disabled",
+          "preferred",
+          "forced"
+        ]
+      },
+      "LocalProcessingResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "local-processing",
+            "title": "Status",
+            "default": "local-processing"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "merge",
+              "mute",
+              "audio",
+              "gif",
+              "remux"
+            ],
+            "title": "Type"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "tunnel": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tunnel"
+          },
+          "output": {
+            "$ref": "#/components/schemas/OutputInfo"
+          },
+          "audio": {
+            "$ref": "#/components/schemas/AudioInfo"
+          },
+          "isHLS": {
+            "type": "boolean",
+            "title": "Ishls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "type",
+          "service",
+          "tunnel",
+          "output"
+        ],
+        "title": "LocalProcessingResponse"
+      },
+      "OutputInfo": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/FileMetadata"
+          },
+          "subtitles": {
+            "type": "boolean",
+            "title": "Subtitles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "filename"
+        ],
+        "title": "OutputInfo"
+      },
+      "PickerItem": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "photo",
+              "video",
+              "gif"
+            ],
+            "title": "Type"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "thumb": {
+            "type": "string",
+            "title": "Thumb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "url"
+        ],
+        "title": "PickerItem"
+      },
+      "PickerResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "picker",
+            "title": "Status",
+            "default": "picker"
+          },
+          "picker": {
+            "items": {
+              "$ref": "#/components/schemas/PickerItem"
+            },
+            "type": "array",
+            "title": "Picker"
+          },
+          "audio": {
+            "type": "string",
+            "title": "Audio"
+          },
+          "audioFilename": {
+            "type": "string",
+            "title": "Audiofilename"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "picker"
+        ],
+        "title": "PickerResponse"
+      },
+      "RedirectResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "redirect",
+            "title": "Status",
+            "default": "redirect"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "url",
+          "filename"
+        ],
+        "title": "RedirectResponse"
+      },
+      "SessionResponse": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "exp": {
+            "type": "integer",
+            "title": "Exp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "exp"
+        ],
+        "title": "SessionResponse"
+      },
+      "SuccessResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RedirectResponse"
+          },
+          {
+            "$ref": "#/components/schemas/TunnelResponse"
+          },
+          {
+            "$ref": "#/components/schemas/PickerResponse"
+          },
+          {
+            "$ref": "#/components/schemas/LocalProcessingResponse"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "status",
+          "mapping": {
+            "local-processing": "#/components/schemas/LocalProcessingResponse",
+            "picker": "#/components/schemas/PickerResponse",
+            "redirect": "#/components/schemas/RedirectResponse",
+            "tunnel": "#/components/schemas/TunnelResponse"
+          }
+        }
+      },
+      "TunnelResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "tunnel",
+            "title": "Status",
+            "default": "tunnel"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "url",
+          "filename"
+        ],
+        "title": "TunnelResponse"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VideoQuality": {
+        "type": "string",
+        "enum": [
+          "max",
+          "4320",
+          "2160",
+          "1440",
+          "1080",
+          "720",
+          "480",
+          "360",
+          "240",
+          "144"
+        ]
+      },
+      "YoutubeVideoCodec": {
+        "type": "string",
+        "enum": [
+          "h264",
+          "av1",
+          "vp9"
+        ]
+      },
+      "YoutubeVideoContainer": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "mp4",
+          "webm",
+          "mkv"
+        ]
+      }
+    }
+  }
+}

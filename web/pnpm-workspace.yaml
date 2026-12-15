@@ -6,3 +6,7 @@ allowBuilds:
   esbuild: false
   lmdb: false
   msgpackr-extract: false
+
+peerDependencyRules:
+  allowedVersions:
+    openapi-typescript>typescript: '6'
