@@ -54,4 +54,5 @@ Key facts and a file map are in `docs/cobalt-notes.md`.
 - Dependencies point downward only, so the domain never imports frameworks or I/O code.
 - Stack: Python 3.12+, uv, FastAPI, pydantic v2, pydantic-settings, httpx, redis-py, cryptography, ffmpeg (subprocess), structlog.
 - Quality: ruff (lint + format), mypy `--strict`, pytest + pytest-asyncio, respx for recorded HTTP.
+- Web client (Phase 10, ADR 0032): Angular 22+ in `web/` (standalone, zoneless, strict TypeScript, Vitest, pnpm), UI SDK (`@ui-sdk/angular`) for UI parts; a static build that calls the API over HTTP and CORS.
 - Details: `docs/ROADMAP.md` and `docs/adr/`.

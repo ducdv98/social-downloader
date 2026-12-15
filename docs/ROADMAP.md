@@ -121,6 +121,7 @@ Take one step per session. Tick boxes as you go.
 
 ## Phase 9: Hard extractors (stretch)
 
+**Status:** paused on 2026-12-15 after item 1, because Phase 10 (the web client) comes first (ADR 0032). The open items stay here and resume after Phase 10. A new service needs no client change, because the client only reads the response's `status`.
 **Goal:** the difficult services.
 **Concepts:** client emulation, signature deciphering, HLS playlists, cookies and proxies, IP rotation.
 **Reference:** `services/youtube.js`, `services/instagram.js`, `stream/internal-hls.js`.
@@ -133,3 +134,24 @@ Take one step per session. Tick boxes as you go.
 - [ ] HLS support
 - [ ] Internal tunnel for ffmpeg inputs (cobalt `core/itunnel.js`, `stream/internal.js`): headers and 8 MB `Range` chunks in Python, retry after 403, no cookies in ffmpeg's arguments; replaces `-headers` (ADR 0014)
 - [ ] Live test suite run on a schedule
+
+## Phase 10: Web client (Angular)
+
+**Status:** the current phase since 2026-12-15. It runs before the rest of Phase 9 (ADR 0032).
+**Stack:** Angular 22 or newer (standalone, zoneless, strict TypeScript, Vitest), pnpm, and UI SDK (`@ui-sdk/angular` with `@ui-sdk/core`, unstyled components, beta) for the UI parts (ADR 0032, 2026-12-15 amendment).
+**Goal:** a browser app in `web/` that does for our API what cobalt's web app does for its own: paste a link, pick a mode, and get the file (redirect, tunnel or picker), with the settings kept in the browser.
+**Concepts:** TypeScript (strict mode, union types, narrowing on a discriminant field), Node and pnpm, the Angular CLI, standalone components and templates, signals, dependency injection and services, `HttpClient` and interceptors, RxJS basics (`Observable`, `timeout`, `catchError`), the Router, forms, `localStorage`, CORS seen from the browser, unit tests with `HttpTestingController`, static builds served by nginx, Content Security Policy.
+**Reference:** cobalt `web/src/lib/api/` (`api.ts`, `server-info.ts`, `api-url.ts`, `session.ts`, `saving-handler.ts`), `web/src/lib/download.ts`, `web/src/lib/types/api.ts`, `web/src/lib/state/settings.ts`, `web/src/lib/settings/defaults.ts`, `web/src/components/save/Omnibox.svelte`, `web/src/components/dialog/PickerDialog.svelte`, `web/i18n/en/error.json`, `web/svelte.config.js` (static build, CSP).
+
+- [x] 10.1 Skeleton (done on 2026-12-15; the demo page in `app.html` stays until 10.4 replaces it): 10.1a the Angular 22 workspace in `web/` from `ng new` (no SSR, zoneless, routing, Vitest), the placeholder page replaced, tests and build green; 10.1b ESLint (angular-eslint) and a Prettier check; 10.1c the API base URL as build-time configuration (cobalt's `WEB_DEFAULT_API`); 10.1d a `web` job in GitHub Actions (lint, format check, test, build) and a README section
+- [ ] 10.2 API contract in TypeScript: the request body, the five `POST /` responses as one union on `status`, instance info and the session answer (cobalt `lib/types/api.ts`); decide hand-written vs generated from FastAPI's `/openapi.json`, and how a drift between the two sides is caught
+- [ ] 10.3 API service: `GET /` instance info cached per API origin; `POST /` with `Accept` and `Content-Type: application/json` and a 20 s timeout; network failures mapped to `error.api.unreachable` and `error.api.timed_out` (cobalt `api.ts`, `server-info.ts`, `api-url.ts`); tests with `HttpTestingController`
+- [ ] 10.4 Save page, the first UI SDK step (install `@ui-sdk/angular` and `@ui-sdk/core`, import `@ui-sdk/core/web.css`): the link box (http/https check, 512-character cap, paste from the clipboard, Enter submits, Escape clears), the mode switcher (auto, audio, mute), the button states (idle, think, check, done, error), and the `#<url>` prefill (cobalt `Omnibox.svelte`, `state/omnibox.ts`)
+- [ ] 10.5 Saving handler: one function that dispatches on `status`: `error` shows a message; `redirect` opens the URL; `tunnel` probes with `&p=1` first (our `GET /tunnel` already answers it), then opens; `picker` shows a picker dialog; `local-processing` shows "not supported", because our API never sends it yet (ADR 0005) (cobalt `saving-handler.ts`, `download.ts`)
+- [ ] 10.6 Error messages: error code to English text with `context` filled in (cobalt `i18n/en/error.json`), our own `error.api.service.tunnel_unsupported` included; other languages are out of scope
+- [ ] 10.7 Settings: defaults, kept in `localStorage` with a schema version, a settings page (video, audio, filenames, metadata, instance URL, API key), and the request body built from them (cobalt `state/settings.ts`, `settings/defaults.ts`, `lib/settings/lazy-get.ts`)
+- [ ] 10.8 Auth from the client: `Authorization: Api-Key <key>` from the settings; a session token from `POST /session` cached until it expires, sent as `Bearer`, with one retry after `error.api.auth.jwt.invalid` (cobalt `session.ts`, `api.ts`); the Turnstile widget is a stretch
+- [ ] 10.9 Deploy: the production build served by nginx in its own image, a `web` service in `compose.yaml`, `CORS_URL` set to the web origin (ADR 0024), and a Content Security Policy (cobalt `svelte.config.js`)
+- [ ] 10.10 End-to-end smoke test in a real browser against the compose stack (Playwright): paste a streamable link, get the file
+
+**Out of scope for now:** cobalt's in-browser processing (libav.js workers, the processing queue, the remux page), languages other than English, themes, analytics, and the about, donate and changelog pages. Revisit them after Phase 10.
