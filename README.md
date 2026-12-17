@@ -46,6 +46,32 @@ pnpm build --define "WEB_DEFAULT_API='https://api.example.com'"
 
 The `web` job in CI runs the same checks.
 
+## Run the whole stack
+
+`compose.yaml` runs the API, Redis and the web client (nginx with a Content Security Policy, ADR 0035). The API answers only the web client's origin (`CORS_URL`, ADR 0024).
+
+```sh
+# .env, once (never commit it)
+echo "TUNNEL_HMAC_KEY=$(openssl rand -hex 32)" >> .env
+echo "RATE_SALT=$(openssl rand -hex 32)" >> .env
+
+docker compose up --build --wait   # web on http://localhost:8080, API on http://localhost:9000
+docker compose down
+```
+
+To use the compose API from `pnpm start` instead, allow every origin: `CORS_WILDCARD=1 CORS_URL= docker compose up -d`.
+
+End-to-end smoke tests (Playwright) run against the running stack:
+
+```sh
+cd web
+pnpm exec playwright install chromium   # once
+pnpm e2e                                # offline part: headers, CSP, SPA fallback, an API error through CORS
+E2E_ONLINE=1 pnpm e2e                   # also fetches a real Streamable video (redirect and tunnel)
+```
+
+`E2E_BASE_URL` and `E2E_API_URL` point the tests at other ports. The `e2e` job in CI builds both images, starts the stack and runs the offline part.
+
 ## Load smoke check
 
 A quick check that the deployed stack (two workers and Redis in `compose.yaml`) stays correct under many requests at once. It never calls an outside service. Not part of CI. See ADR 0029.

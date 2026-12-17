@@ -137,7 +137,7 @@ Take one step per session. Tick boxes as you go.
 
 ## Phase 10: Web client (Angular)
 
-**Status:** the current phase since 2026-12-15. It runs before the rest of Phase 9 (ADR 0032).
+**Status:** done on 2026-12-17 (started 2026-12-15). It ran before the rest of Phase 9 (ADR 0032).
 **Stack:** Angular 22 or newer (standalone, zoneless, strict TypeScript, Vitest), pnpm, and UI SDK (`@ui-sdk/angular` with `@ui-sdk/core`, unstyled components, beta) for the UI parts (ADR 0032, 2026-12-15 amendment).
 **Goal:** a browser app in `web/` that does for our API what cobalt's web app does for its own: paste a link, pick a mode, and get the file (redirect, tunnel or picker), with the settings kept in the browser.
 **Concepts:** TypeScript (strict mode, union types, narrowing on a discriminant field), Node and pnpm, the Angular CLI, standalone components and templates, signals, dependency injection and services, `HttpClient` and interceptors, RxJS basics (`Observable`, `timeout`, `catchError`), the Router, forms, `localStorage`, CORS seen from the browser, unit tests with `HttpTestingController`, static builds served by nginx, Content Security Policy.
@@ -151,7 +151,7 @@ Take one step per session. Tick boxes as you go.
 - [x] 10.6 Error messages: error code to English text with `context` filled in (cobalt `i18n/en/error.json`), our own `error.api.service.tunnel_unsupported` included; other languages are out of scope (done on 2026-12-17: `web/src/save/errors.ts`; `tests/test_web_error_messages.py` checks that every server code has a text)
 - [x] 10.7 Settings: defaults, kept in `localStorage` with a schema version, a settings page (video, audio, filenames, metadata, instance URL, API key), and the request body built from them (cobalt `state/settings.ts`, `settings/defaults.ts`, `lib/settings/lazy-get.ts`; done on 2026-12-17: `web/src/settings/`, only the settings the server acts on, so no filenames or metadata, ADR 0034)
 - [x] 10.8 Auth from the client: `Authorization: Api-Key <key>` from the settings (done on 2026-12-17 with 10.7, ADR 0034); a session token from `POST /session` cached until it expires, sent as `Bearer`, with one retry after `error.api.auth.jwt.invalid` (cobalt `session.ts`, `api.ts`); the Turnstile widget is a stretch (done on 2026-12-17: the session half with the Turnstile widget in `web/src/auth/`, ADR 0034 amendment)
-- [ ] 10.9 Deploy: the production build served by nginx in its own image, a `web` service in `compose.yaml`, `CORS_URL` set to the web origin (ADR 0024), and a Content Security Policy (cobalt `svelte.config.js`)
-- [ ] 10.10 End-to-end smoke test in a real browser against the compose stack (Playwright): paste a streamable link, get the file
+- [x] 10.9 Deploy: the production build served by nginx in its own image, a `web` service in `compose.yaml`, `CORS_URL` set to the web origin (ADR 0024), and a Content Security Policy (cobalt `svelte.config.js`) (done on 2026-12-17: `web/Dockerfile`, `web/nginx/`, the CSP as a header, `CORS_URL=http://localhost:8080`, ADR 0035)
+- [x] 10.10 End-to-end smoke test in a real browser against the compose stack (Playwright): paste a streamable link, get the file (done on 2026-12-17: `web/e2e/smoke.e2e.ts`; the offline part runs in the CI `e2e` job, the Streamable part with `E2E_ONLINE=1`, ADR 0035)
 
 **Out of scope for now:** cobalt's in-browser processing (libav.js workers, the processing queue, the remux page), languages other than English, themes, analytics, and the about, donate and changelog pages. Revisit them after Phase 10.

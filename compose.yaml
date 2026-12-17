@@ -16,9 +16,27 @@ services:
       RATELIMIT_MAX: "${RATELIMIT_MAX:-20}"   # raised only for the latency check (ADR 0029)
       TUNNEL_HMAC_KEY: "${TUNNEL_HMAC_KEY:?set TUNNEL_HMAC_KEY in .env (python -c 'import secrets; print(secrets.token_hex(32))')}"
       RATE_SALT: "${RATE_SALT:?set RATE_SALT in .env (python -c 'import secrets; print(secrets.token_hex(32))')}"
+      # Only the web client's origin may read answers (ADR 0024). Override both
+      # to use the API from `ng serve` (http://localhost:4200).
+      CORS_WILDCARD: "${CORS_WILDCARD:-0}"
+      CORS_URL: "${CORS_URL:-http://localhost:8080}"
     depends_on:
       redis:
         condition: service_healthy
+
+  web:
+    build:
+      context: web
+      args:
+        WEB_DEFAULT_API: "${WEB_DEFAULT_API:-http://localhost:9000}"
+    image: social-downloader-web:local
+    read_only: true
+    tmpfs:
+      - /tmp                   # nginx-unprivileged keeps its pid and temp files here
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"  # this machine only, like the API
+    # no depends_on: the page is static; the browser reaches the API itself
 
   redis:
     image: redis:8.2-alpine

@@ -1,3 +1,5 @@
 pnpm-lock.yaml
 openapi.json
 src/api/openapi.gen.ts
+test-results
+playwright-report

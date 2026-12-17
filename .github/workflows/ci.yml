@@ -79,3 +79,42 @@ jobs:
 
       - name: API types are current
         run: pnpm api:types && git diff --exit-code src/api/openapi.gen.ts
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Secrets for this run only
+        run: |
+          echo "TUNNEL_HMAC_KEY=$(openssl rand -hex 32)" >> .env
+          echo "RATE_SALT=$(openssl rand -hex 32)" >> .env
+
+      - name: Start the stack
+        run: docker compose up --build --wait
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install dependencies and Chromium
+        working-directory: web
+        run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+
+      - name: End-to-end tests (offline part)
+        working-directory: web
+        run: pnpm e2e
+
+      - name: Stack logs
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down

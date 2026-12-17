@@ -1,0 +1,146 @@
+import { type ConsoleMessage, type Page, expect, test } from '@playwright/test';
+
+// 10.10: the deployed stack from a real browser (ADR 0035). The offline part
+// needs no third-party service and runs in CI; the online part fetches a real
+// Streamable video and runs only with E2E_ONLINE=1.
+
+const ONLINE = process.env['E2E_ONLINE'] === '1';
+const API = process.env['E2E_API_URL'] ?? 'http://localhost:9000';
+const STREAMABLE = 'https://streamable.com/p9cln4';
+
+// Must match web/nginx/security-headers.conf.
+const CSP =
+  "default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src *; frame-src https://challenges.cloudflare.com; manifest-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
+
+interface Watched {
+  consoleErrors: string[];
+}
+
+const watched = new WeakMap<Page, Watched>();
+
+test.beforeEach(async ({ page }) => {
+  const state: Watched = { consoleErrors: [] };
+  watched.set(page, state);
+  page.on('console', (message: ConsoleMessage) => {
+    // Chrome logs every 4xx as an error; an error answer from the API is expected.
+    const httpStatus = message.text().startsWith('Failed to load resource: the server responded');
+    if (message.type() === 'error' && !httpStatus) {
+      state.consoleErrors.push(message.text());
+    }
+  });
+  // Runs before any page script; CSP doesn't apply to scripts Playwright injects.
+  await page.addInitScript(() => {
+    const violations: string[] = [];
+    Object.defineProperty(window, '__cspViolations', { value: violations });
+    document.addEventListener('securitypolicyviolation', (event) => {
+      violations.push(`${event.effectiveDirective} blocked ${event.blockedURI}`);
+    });
+  });
+});
+
+// Every test is also a CSP test: nothing may be blocked, nothing may log an error.
+test.afterEach(async ({ page }) => {
+  const violations = await page
+    .evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? [])
+    .catch(() => []);
+  expect(violations).toEqual([]);
+  expect(watched.get(page)?.consoleErrors ?? []).toEqual([]);
+});
+
+async function submit(page: Page, link: string): Promise<void> {
+  const box = page.getByLabel('link input area');
+  await box.fill(link);
+  await box.press('Enter');
+}
+
+test.describe('offline', () => {
+  test('serves the save page with the security headers', async ({ page }) => {
+    const response = await page.goto('/');
+    expect(response?.status()).toBe(200);
+    const headers = response?.headers() ?? {};
+    expect(headers['content-security-policy']).toBe(CSP);
+    expect(headers['x-content-type-options']).toBe('nosniff');
+    expect(headers['referrer-policy']).toBe('no-referrer');
+    expect(headers['permissions-policy']).toBe('camera=(), microphone=(), geolocation=()');
+    expect(headers['cache-control']).toBe('no-cache');
+    await expect(page.getByLabel('link input area')).toBeVisible();
+  });
+
+  test('serves /settings on a direct load (SPA fallback)', async ({ page }) => {
+    const response = await page.goto('/settings');
+    expect(response?.status()).toBe(200);
+    await expect(page.getByRole('heading', { name: 'access key' })).toBeVisible();
+  });
+
+  test('caches hashed files for a year and index.html never', async ({ page, request }) => {
+    await page.goto('/');
+    const main = await page.locator('script[type="module"]').getAttribute('src');
+    expect(main).toMatch(/^main-[A-Z0-9]+\.js$/);
+    const script = await request.get(`/${main}`);
+    expect(script.status()).toBe(200);
+    expect(script.headers()['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(script.headers()['content-security-policy']).toBe(CSP);
+
+    const index = await request.get('/index.html');
+    expect(index.headers()['cache-control']).toBe('no-cache');
+  });
+
+  test('answers 404 for a missing script instead of index.html', async ({ request }) => {
+    const response = await request.get('/main-MISSING.js');
+    expect(response.status()).toBe(404);
+  });
+
+  test('has no inline script in index.html', async ({ request }) => {
+    const html = await (await request.get('/')).text();
+    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
+  });
+
+  test('shows the API error for an unsupported link, through CORS', async ({ page, baseURL }) => {
+    await page.goto('/');
+    const answer = page.waitForResponse(
+      (response) => response.url() === `${API}/` && response.request().method() === 'POST',
+    );
+    await submit(page, 'https://x.com/user/likes');
+    const response = await answer;
+    expect(response.status()).toBe(400);
+    expect(response.headers()['access-control-allow-origin']).toBe(baseURL);
+    await expect(page.getByRole('dialog')).toContainText(
+      "twitter is supported, but i couldn't recognize your link.",
+    );
+  });
+});
+
+test.describe('online', () => {
+  test.skip(!ONLINE, 'set E2E_ONLINE=1: fetches a real Streamable video');
+
+  test('a Streamable link opens the CDN file', async ({ page, context, request }) => {
+    await page.goto('/');
+    // The new tab's navigation; its URL stays about:blank when Chrome turns it into a download.
+    const opened = context.waitForEvent('request', (r) => r.url().includes('streamable.com/video'));
+    await submit(page, STREAMABLE);
+    const url = (await opened).url();
+
+    const file = await request.get(url, { headers: { Range: 'bytes=0-15' } });
+    expect([200, 206]).toContain(file.status());
+    expect(file.headers()['content-type']).toBe('video/mp4');
+    expect((await file.body()).subarray(4, 8).toString('latin1')).toBe('ftyp');
+  });
+
+  test('mute mode streams the file through the tunnel', async ({ page, context, request }) => {
+    await page.goto('/');
+    await page.getByRole('radio', { name: 'mute' }).click();
+    // The probe (`&p=1`) comes first; the tab opens the link without it.
+    const opened = context.waitForEvent(
+      'request',
+      (r) => r.url().startsWith(`${API}/tunnel?`) && !new URL(r.url()).searchParams.has('p'),
+    );
+    await submit(page, STREAMABLE);
+    const url = (await opened).url();
+
+    const file = await request.get(url, { timeout: 120_000 });
+    expect(file.status()).toBe(200);
+    // Like cobalt's ffmpeg streams (stream/ffmpeg.js:82-89): a file name, no Content-Type.
+    expect(file.headers()['content-disposition']).toMatch(/^attachment; filename=.*\.mp4"?/);
+    expect((await file.body()).subarray(4, 8).toString('latin1')).toBe('ftyp');
+  });
+});
