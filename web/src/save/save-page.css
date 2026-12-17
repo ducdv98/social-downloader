@@ -1,0 +1,19 @@
+.save {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 640px;
+  margin: 20vh auto 0;
+  padding: 0 16px;
+}
+.link-box {
+  display: flex;
+  align-items: center;
+}
+.link-box input {
+  flex: 1;
+}
+.actions {
+  display: flex;
+  justify-content: space-between;
+}

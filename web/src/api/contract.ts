@@ -9,3 +9,4 @@ export type ApiResponse = SuccessResponse | ErrorResponse;
 export type ApiStatus = ApiResponse['status'];
 export type InstanceInfo = Schemas['InstanceInfoResponse'];
 export type SessionResponse = Schemas['SessionResponse'];
+export type DownloadMode = Schemas['DownloadMode'];

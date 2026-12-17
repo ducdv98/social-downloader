@@ -1,0 +1,43 @@
+<main class="save">
+  <div uiInputGroup class="link-box">
+    <input
+      uiInput
+      [(value)]="link"
+      [disabled]="busy()"
+      [attr.maxlength]="maxLength"
+      spellcheck="false"
+      autocomplete="off"
+      autocapitalize="off"
+      placeholder="paste the link here"
+      aria-label="link input area"
+      (keydown.enter)="submit()"
+    />
+    <button *uiInputClear type="button" aria-label="clear the link">×</button>
+    @if (downloadable()) {
+      <button
+        uiButton
+        type="button"
+        class="download"
+        [disabled]="busy()"
+        [attr.aria-label]="buttonLabel()"
+        (action)="submit()"
+      >
+        {{ buttonText() }}
+      </button>
+    }
+  </div>
+  <div class="actions">
+    <div
+      uiSegmentedControl
+      aria-label="download mode"
+      [value]="mode()"
+      (valueChange)="setMode($event)"
+    >
+      <span uiSegmentedControlIndicator></span>
+      @for (m of modes; track m) {
+        <button uiSegmentedControlItem [value]="m">{{ m }}</button>
+      }
+    </div>
+    <button uiButton type="button" [disabled]="busy()" (action)="paste()">paste</button>
+  </div>
+</main>

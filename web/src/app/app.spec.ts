@@ -1,10 +1,16 @@
+import { APP_BASE_HREF } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { SavePage } from '../save/save-page';
 import { App } from './app';
+import { routes } from './app.routes';
 
 describe('App', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
+      providers: [provideRouter(routes), { provide: APP_BASE_HREF, useValue: '/' }],
     }).compileComponents();
   });
 
@@ -14,10 +20,9 @@ describe('App', () => {
     expect(app).toBeTruthy();
   });
 
-  it('should render title', async () => {
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('Hello, social-downloader-web');
+  it('shows the save page at /', async () => {
+    const harness = await RouterTestingHarness.create();
+    const page = await harness.navigateByUrl('/', SavePage);
+    expect(page).toBeInstanceOf(SavePage);
   });
 });
