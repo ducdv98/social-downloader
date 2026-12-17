@@ -40,4 +40,5 @@
     </div>
     <button uiButton type="button" [disabled]="busy()" (action)="paste()">paste</button>
   </div>
+  <app-save-dialog [dialog]="dialog()" (closed)="closeDialog()" />
 </main>

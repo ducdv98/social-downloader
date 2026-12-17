@@ -1,11 +1,9 @@
-import type { ApiResponse } from '../api/contract';
 import {
   BUTTON_LABEL,
   BUTTON_TEXT,
   DOWNLOAD_MODES,
   type DownloadState,
   RESET_DELAY_MS,
-  finalState,
   isDownloadMode,
 } from './save-state';
 
@@ -65,53 +63,5 @@ describe('isDownloadMode', () => {
 
   it.each([null, '', 'Auto', 'AUDIO', 'video', ' auto', 'auto '])('rejects %j', (value) => {
     expect(isDownloadMode(value)).toBe(false);
-  });
-});
-
-describe('finalState', () => {
-  const responses: { name: string; response: ApiResponse; expected: 'done' | 'error' }[] = [
-    {
-      name: 'error',
-      response: { status: 'error', error: { code: 'error.api.link.invalid' } },
-      expected: 'error',
-    },
-    {
-      name: 'critical error',
-      response: { status: 'error', error: { code: 'error.api.fetch.critical' }, critical: true },
-      expected: 'error',
-    },
-    {
-      name: 'redirect',
-      response: { status: 'redirect', url: 'https://cdn.example.com/a.mp4', filename: 'a.mp4' },
-      expected: 'done',
-    },
-    {
-      name: 'tunnel',
-      response: { status: 'tunnel', url: 'https://api.example.com/tunnel?id=1', filename: 'a.mp4' },
-      expected: 'done',
-    },
-    {
-      name: 'picker',
-      response: {
-        status: 'picker',
-        picker: [{ type: 'photo', url: 'https://cdn.example.com/1.jpg' }],
-      },
-      expected: 'done',
-    },
-    {
-      name: 'local-processing',
-      response: {
-        status: 'local-processing',
-        type: 'merge',
-        service: 'twitter',
-        tunnel: ['https://api.example.com/tunnel?id=1'],
-        output: { type: 'video/mp4', filename: 'a.mp4' },
-      },
-      expected: 'done',
-    },
-  ];
-
-  it.each(responses)('gives $expected for a $name response', ({ response, expected }) => {
-    expect(finalState(response)).toBe(expected);
   });
 });

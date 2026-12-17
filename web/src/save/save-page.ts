@@ -8,19 +8,20 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from '@ui-sdk/angular/segmented-control';
-import { concat, map, of, switchMap, timer } from 'rxjs';
+import { concat, map, switchMap, timer } from 'rxjs';
 import { ApiService } from '../api/api.service';
 import type { DownloadMode } from '../api/contract';
 import { MAX_LINK_LENGTH, isValidLink, linkFromHash, linkFromPaste } from './link';
+import { SaveDialogView } from './save-dialog';
 import {
   BUTTON_LABEL,
   BUTTON_TEXT,
   DOWNLOAD_MODES,
   type DownloadState,
   RESET_DELAY_MS,
-  finalState,
   isDownloadMode,
 } from './save-state';
+import { SavingHandler } from './saving-handler';
 
 @Component({
   selector: 'app-save-page',
@@ -32,7 +33,9 @@ import {
     SegmentedControl,
     SegmentedControlItem,
     SegmentedControlIndicator,
+    SaveDialogView,
   ],
+  providers: [SavingHandler],
   templateUrl: './save-page.html',
   styleUrl: './save-page.css',
 })
@@ -41,6 +44,7 @@ export class SavePage implements OnInit {
   private readonly document = inject(DOCUMENT);
   private readonly location = inject(Location);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly saving = inject(SavingHandler);
 
   protected readonly maxLength = MAX_LINK_LENGTH;
   protected readonly modes = DOWNLOAD_MODES;
@@ -51,6 +55,7 @@ export class SavePage implements OnInit {
   protected readonly downloadable = computed(() => isValidLink(this.link()));
   protected readonly buttonText = computed(() => BUTTON_TEXT[this.state()]);
   protected readonly buttonLabel = computed(() => BUTTON_LABEL[this.state()]);
+  protected readonly dialog = this.saving.dialog;
 
   ngOnInit(): void {
     const hash = this.document.location.hash;
@@ -74,8 +79,13 @@ export class SavePage implements OnInit {
     this.api
       .request({ url: this.link(), downloadMode: this.mode() })
       .pipe(
-        map(finalState),
-        switchMap((s) => concat(of(s), timer(RESET_DELAY_MS).pipe(map(() => 'idle' as const)))),
+        // `check` comes and goes inside save(); the reset starts once save() completes.
+        switchMap((response) =>
+          concat(
+            this.saving.save(response),
+            timer(RESET_DELAY_MS).pipe(map(() => 'idle' as const)),
+          ),
+        ),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((s) => this.state.set(s));
@@ -103,5 +113,9 @@ export class SavePage implements OnInit {
     if (isDownloadMode(value)) {
       this.mode.set(value);
     }
+  }
+
+  protected closeDialog(): void {
+    this.saving.closeDialog();
   }
 }

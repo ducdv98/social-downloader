@@ -1,4 +1,4 @@
-import type { ApiResponse, DownloadMode } from '../api/contract';
+import type { DownloadMode } from '../api/contract';
 
 export type DownloadState = 'idle' | 'think' | 'check' | 'done' | 'error';
 
@@ -24,8 +24,4 @@ export const BUTTON_LABEL: Readonly<Record<DownloadState, string>> = {
 
 export function isDownloadMode(value: string | null): value is DownloadMode {
   return DOWNLOAD_MODES.some((mode) => mode === value);
-}
-
-export function finalState(response: ApiResponse): 'done' | 'error' {
-  return response.status === 'error' ? 'error' : 'done';
 }

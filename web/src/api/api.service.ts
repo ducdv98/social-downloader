@@ -7,6 +7,8 @@ import type { ApiRequest, ApiResponse, ErrorResponse, InstanceInfo } from './con
 // cobalt server-info.ts:19 (GET /) and api.ts:99 (POST /).
 export const INFO_TIMEOUT_MS = 10_000;
 export const REQUEST_TIMEOUT_MS = 20_000;
+// cobalt's probe (api.ts:132) has no timeout; without one a hung probe keeps the button on `check`.
+export const PROBE_TIMEOUT_MS = 10_000;
 
 // Codes the client makes up itself; the server never sends them.
 export const UNREACHABLE = 'error.api.unreachable';
@@ -91,5 +93,24 @@ export class ApiService {
           );
       }),
     );
+  }
+
+  // cobalt api.ts:132-138: GET <tunnel>&p=1; only 200 counts. Our GET /tunnel
+  // answers 200 without streaming when the link has the right shape.
+  probeTunnel(url: string): Observable<boolean> {
+    let probe: URL;
+    try {
+      probe = new URL(url);
+    } catch {
+      return of(false);
+    }
+    probe.searchParams.set('p', '1');
+    return this.http
+      .get(probe.href, { observe: 'response', responseType: 'text', redirect: 'manual' })
+      .pipe(
+        timeout(PROBE_TIMEOUT_MS),
+        map((response) => response.status === 200),
+        catchError(() => of(false)),
+      );
   }
 }

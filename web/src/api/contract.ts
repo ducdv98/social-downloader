@@ -10,3 +10,5 @@ export type ApiStatus = ApiResponse['status'];
 export type InstanceInfo = Schemas['InstanceInfoResponse'];
 export type SessionResponse = Schemas['SessionResponse'];
 export type DownloadMode = Schemas['DownloadMode'];
+export type ErrorInfo = Schemas['ErrorInfo'];
+export type PickerItem = Schemas['PickerItem'];

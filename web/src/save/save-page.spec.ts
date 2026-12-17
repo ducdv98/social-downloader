@@ -2,6 +2,7 @@ import { APP_BASE_HREF, BrowserPlatformLocation, PlatformLocation } from '@angul
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 import { ApiService } from '../api/api.service';
+import { Downloader } from './download';
 import type { ApiRequest, ApiResponse } from '../api/contract';
 import { MAX_LINK_LENGTH } from './link';
 import { SavePage } from './save-page';
@@ -10,18 +11,23 @@ import { RESET_DELAY_MS } from './save-state';
 // Step 10.4b: the save page (cobalt web/src/components/save/Omnibox.svelte and
 // buttons/DownloadButton.svelte). ApiService is replaced by a fake whose answers
 // the test sends by hand, so every state of the button can be looked at.
+// Step 10.5: the page runs every answer through SavingHandler (its own tests
+// cover each status); Downloader is a fake, so no tab is ever opened.
 
 const LINK = 'https://x.com/user/status/123';
 
+const CDN_URL = 'https://cdn.example.com/a.mp4';
+const TUNNEL_URL = 'https://api.example.com/tunnel?id=1';
+
 const REDIRECT: ApiResponse = {
   status: 'redirect',
-  url: 'https://cdn.example.com/a.mp4',
+  url: CDN_URL,
   filename: 'a.mp4',
 };
 
 const TUNNEL: ApiResponse = {
   status: 'tunnel',
-  url: 'https://api.example.com/tunnel?id=1',
+  url: TUNNEL_URL,
   filename: 'a.mp4',
 };
 
@@ -52,9 +58,38 @@ class FakeApi {
     answer.next(response);
     answer.complete();
   }
+
+  readonly probes: string[] = [];
+  readonly probeAnswers: Subject<boolean>[] = [];
+
+  probeTunnel(url: string): Subject<boolean> {
+    this.probes.push(url);
+    const answer = new Subject<boolean>();
+    this.probeAnswers.push(answer);
+    return answer;
+  }
+
+  answerProbe(ok: boolean): void {
+    const answer = this.probeAnswers[this.probeAnswers.length - 1];
+    answer.next(ok);
+    answer.complete();
+  }
+}
+
+class FakeDownloader {
+  readonly opened: string[] = [];
+  allowed = true;
+
+  open(url: string): boolean {
+    if (this.allowed) {
+      this.opened.push(url);
+    }
+    return this.allowed;
+  }
 }
 
 let api: FakeApi;
+let downloader: FakeDownloader;
 let fixture: ComponentFixture<SavePage>;
 
 function start(): void {
@@ -156,6 +191,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   setUrl('/');
   api = new FakeApi();
+  downloader = new FakeDownloader();
   TestBed.configureTestingModule({
     providers: [
       // TestBed's default FakeNavigationPlatformLocation never touches jsdom's
@@ -163,6 +199,7 @@ beforeEach(() => {
       { provide: PlatformLocation, useClass: BrowserPlatformLocation },
       { provide: APP_BASE_HREF, useValue: '/' },
       { provide: ApiService, useValue: api },
+      { provide: Downloader, useValue: downloader },
     ],
   });
 });
@@ -341,7 +378,6 @@ describe('SavePage: button states', () => {
 
   it.each([
     { name: 'redirect', response: REDIRECT },
-    { name: 'tunnel', response: TUNNEL },
     { name: 'picker', response: PICKER },
   ])('is done after a $name answer', ({ response }) => {
     api.answer(response);
@@ -415,6 +451,136 @@ describe('SavePage: button states', () => {
     fixture.destroy();
     await vi.advanceTimersByTimeAsync(RESET_DELAY_MS);
     expect(state()).toBe('done');
+  });
+});
+
+describe('SavePage: tunnel answers', () => {
+  beforeEach(() => {
+    start();
+    type(LINK);
+    press('Enter');
+    api.answer(TUNNEL);
+    render();
+  });
+
+  it('checks while the tunnel is probed', () => {
+    expect(api.probes).toEqual([TUNNEL_URL]);
+    expect(buttonText()).toBe('..?');
+    expect(downloadButton()?.getAttribute('aria-label')).toBe('verifying download...');
+    expect(downloadButton()?.disabled).toBe(true);
+    expect(input().disabled).toBe(true);
+  });
+
+  it('does not start the reset while it checks', async () => {
+    await vi.advanceTimersByTimeAsync(RESET_DELAY_MS * 4);
+    render();
+    expect(buttonText()).toBe('..?');
+  });
+
+  it('opens the tunnel after a good probe, then is done', () => {
+    api.answerProbe(true);
+    render();
+    expect(downloader.opened).toEqual([TUNNEL_URL]);
+    expect(buttonText()).toBe('>>>');
+  });
+
+  it('shows the error after a failed probe', () => {
+    api.answerProbe(false);
+    render();
+    expect(downloader.opened).toEqual([]);
+    expect(buttonText()).toBe('!!');
+  });
+
+  it('goes back to idle RESET_DELAY_MS after the probe answers', async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+    api.answerProbe(true);
+    await vi.advanceTimersByTimeAsync(RESET_DELAY_MS - 1);
+    render();
+    expect(buttonText()).toBe('>>>');
+    await vi.advanceTimersByTimeAsync(1);
+    render();
+    expect(buttonText()).toBe('>>');
+  });
+
+  it('stops waiting for the probe when the page is destroyed', () => {
+    expect(api.probeAnswers[0].observed).toBe(true);
+    fixture.destroy();
+    expect(api.probeAnswers[0].observed).toBe(false);
+  });
+});
+
+describe('SavePage: downloads and dialogs', () => {
+  function dialogContent(): HTMLElement | null {
+    const content = document.querySelector<HTMLElement>('[data-slot="dialog-content"]');
+    return content?.hasAttribute('data-open') === true ? content : null;
+  }
+
+  function dialogTitle(): string | undefined {
+    return dialogContent()?.querySelector('[data-slot="dialog-title"]')?.textContent?.trim();
+  }
+
+  beforeEach(() => {
+    start();
+    type(LINK);
+    press('Enter');
+  });
+
+  afterEach(() => {
+    fixture.destroy();
+  });
+
+  async function answer(response: ApiResponse): Promise<void> {
+    api.answer(response);
+    render();
+    await fixture.whenStable();
+    render();
+  }
+
+  it('opens a redirect without a dialog', async () => {
+    await answer(REDIRECT);
+    expect(downloader.opened).toEqual([CDN_URL]);
+    expect(dialogContent()).toBeNull();
+  });
+
+  it('shows the saving dialog when the tab cannot be opened', async () => {
+    downloader.allowed = false;
+    await answer(REDIRECT);
+    expect(dialogTitle()).toBe('choose how to save');
+    expect(dialogContent()?.querySelector<HTMLAnchorElement>('a.open')?.href).toBe(CDN_URL);
+  });
+
+  it('shows the error message for an error answer', async () => {
+    await answer({
+      status: 'error',
+      error: { code: 'error.api.link.unsupported', context: { service: 'twitter' } },
+    });
+    expect(dialogTitle()).toBe("couldn't save");
+    expect(dialogContent()?.textContent).toContain(
+      "twitter is supported, but i couldn't recognize your link.",
+    );
+  });
+
+  it('shows the picker for a picker answer', async () => {
+    await answer(PICKER);
+    expect(dialogTitle()).toBe('select what to save');
+    expect(dialogContent()?.querySelectorAll('a.item')).toHaveLength(1);
+  });
+
+  it('closes the dialog with its close button and keeps it closed', async () => {
+    await answer(LINK_INVALID);
+    dialogContent()?.querySelector<HTMLButtonElement>('[data-slot="dialog-close"]')?.click();
+    await fixture.whenStable();
+    render();
+    expect(dialogContent()).toBeNull();
+    expect(fixture.componentInstance['dialog']()).toBeNull();
+  });
+
+  it('keeps the dialog open after the button goes back to idle', async () => {
+    await answer(LINK_INVALID);
+    await vi.advanceTimersByTimeAsync(RESET_DELAY_MS);
+    render();
+    expect(buttonText()).toBe('>>');
+    expect(dialogTitle()).toBe("couldn't save");
   });
 });
 

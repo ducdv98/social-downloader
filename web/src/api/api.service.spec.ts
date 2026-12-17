@@ -6,6 +6,7 @@ import { API_BASE_URL } from './api-url';
 import {
   ApiService,
   INFO_TIMEOUT_MS,
+  PROBE_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
   TIMED_OUT,
   UNREACHABLE,
@@ -92,6 +93,10 @@ describe('constants', () => {
   it('uses cobalt timeouts: 10 s for GET / and 20 s for POST /', () => {
     expect(INFO_TIMEOUT_MS).toBe(10_000);
     expect(REQUEST_TIMEOUT_MS).toBe(20_000);
+  });
+
+  it('gives the tunnel probe 10 s (cobalt has no limit)', () => {
+    expect(PROBE_TIMEOUT_MS).toBe(10_000);
   });
 
   it('uses cobalt client error codes', () => {
@@ -418,6 +423,87 @@ describe('ApiService', () => {
       vi.advanceTimersByTime(1);
       expectSingle(result, clientError(TIMED_OUT));
       expect(post.cancelled).toBe(true);
+    });
+  });
+
+  describe('probeTunnel', () => {
+    const TUNNEL = `${ORIGIN}/tunnel?id=abc&exp=1765800000000&sig=xyz&sec=k&iv=v`;
+    const PROBE = `${TUNNEL}&p=1`;
+
+    function expectProbe() {
+      const req = http.expectOne({ method: 'GET', url: PROBE });
+      expect(req.request.redirect).toBe('manual');
+      expect(req.request.responseType).toBe('text');
+      return req;
+    }
+
+    it('sends GET <tunnel>&p=1 and emits true on 200', () => {
+      const result = record(service.probeTunnel(TUNNEL));
+
+      expectProbe().flush('', { status: 200, statusText: 'OK' });
+
+      expectSingle(result, true);
+    });
+
+    it('needs no instance info first', () => {
+      record(service.probeTunnel(TUNNEL));
+
+      http.expectNone(ENDPOINT);
+      expectProbe().flush('');
+    });
+
+    it('sets p=1 instead of adding a second p', () => {
+      record(service.probeTunnel(`${ORIGIN}/tunnel?id=abc&p=0`));
+
+      http.expectOne(`${ORIGIN}/tunnel?id=abc&p=1`).flush('');
+    });
+
+    it('adds ?p=1 to a URL without a query', () => {
+      record(service.probeTunnel(`${ORIGIN}/tunnel`));
+
+      http.expectOne(`${ORIGIN}/tunnel?p=1`).flush('');
+    });
+
+    it.each([
+      { name: '204', status: 204, statusText: 'No Content' },
+      { name: '206', status: 206, statusText: 'Partial Content' },
+      { name: '401', status: 401, statusText: 'Unauthorized' },
+      { name: '404', status: 404, statusText: 'Not Found' },
+      { name: '500', status: 500, statusText: 'Internal Server Error' },
+      { name: 'an opaque redirect (status 0)', status: 0, statusText: '' },
+    ])('emits false on $name', ({ status, statusText }) => {
+      const result = record(service.probeTunnel(TUNNEL));
+
+      expectProbe().flush('', { status, statusText });
+
+      expectSingle(result, false);
+    });
+
+    it('emits false on a network failure', () => {
+      const result = record(service.probeTunnel(TUNNEL));
+
+      expectProbe().error(new ProgressEvent('error'));
+
+      expectSingle(result, false);
+    });
+
+    it('emits false after 10 s without an answer and cancels the probe', () => {
+      const result = record(service.probeTunnel(TUNNEL));
+      const probe = expectProbe();
+
+      vi.advanceTimersByTime(PROBE_TIMEOUT_MS - 1);
+      expectPending(result);
+
+      vi.advanceTimersByTime(1);
+      expectSingle(result, false);
+      expect(probe.cancelled).toBe(true);
+    });
+
+    it.each(['', 'not a url', '/tunnel?id=abc'])('emits false for %j and sends nothing', (url) => {
+      const result = record(service.probeTunnel(url));
+
+      http.expectNone(() => true);
+      expectSingle(result, false);
     });
   });
 });

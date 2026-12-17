@@ -1,0 +1,52 @@
+<ng-container uiDialog [open]="open()" (openChange)="onOpenChange($event)">
+  <div *uiDialogBackdrop class="backdrop"></div>
+  <div *uiDialogContent class="content">
+    @let d = shown();
+    @if (d?.kind === 'error') {
+      <h2 uiDialogTitle>couldn't save</h2>
+      <p uiDialogDescription class="message">{{ d.message }}</p>
+      <div class="buttons">
+        <button uiDialogClose type="button">got it</button>
+      </div>
+    } @else if (d?.kind === 'picker') {
+      <h2 uiDialogTitle>select what to save</h2>
+      <p uiDialogDescription>
+        click an item to save it. images can also be saved via the right click menu.
+      </p>
+      <ul class="items">
+        @for (item of d.items; track $index) {
+          <li>
+            <a
+              class="item"
+              [href]="item.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              [attr.aria-label]="item.type + ' ' + ($index + 1)"
+            >
+              @if (item.thumb ?? (item.type === 'photo' ? item.url : null); as src) {
+                <img [src]="src" alt="" loading="lazy" />
+              }
+              <span class="type">{{ item.type }} {{ $index + 1 }}</span>
+            </a>
+          </li>
+        }
+      </ul>
+      <div class="buttons">
+        @if (d.audio !== null) {
+          <a class="audio" [href]="d.audio" target="_blank" rel="noopener noreferrer">audio</a>
+        }
+        <button uiDialogClose type="button">done</button>
+      </div>
+    } @else if (d?.kind === 'saving') {
+      <h2 uiDialogTitle>choose how to save</h2>
+      <p uiDialogDescription>
+        the file couldn't be saved automatically because your browser stopped it. open it manually
+        instead.
+      </p>
+      <div class="buttons">
+        <a class="open" [href]="d.url" target="_blank" rel="noopener noreferrer">open</a>
+        <button uiDialogClose type="button">close</button>
+      </div>
+    }
+  </div>
+</ng-container>
