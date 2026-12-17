@@ -1,12 +1,14 @@
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { Observable, TimeoutError } from 'rxjs';
+import { Observable, Subject, TimeoutError } from 'rxjs';
+import { TurnstileService } from '../auth/turnstile.service';
 import { SETTINGS_STORAGE, SettingsService } from '../settings/settings.service';
 import { API_BASE_URL } from './api-url';
 import {
   ApiService,
   INFO_TIMEOUT_MS,
+  JWT_INVALID,
   PROBE_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
   TIMED_OUT,
@@ -591,5 +593,248 @@ describe('ApiService', () => {
       expect(post.request.headers.get('Authorization')).toBe(`Api-Key ${KEY}`);
       post.flush(REDIRECT);
     });
+  });
+
+  describe('one GET / at a time', () => {
+    it('shares the GET / between two callers', () => {
+      const first = record(service.instanceInfo());
+      const second = record(service.instanceInfo());
+
+      expectInfoGet().flush(INFO);
+
+      expectSingle(first, INFO);
+      expectSingle(second, INFO);
+    });
+
+    it('shares the GET / between the page and a request', () => {
+      record(service.instanceInfo());
+      const result = record(service.request(BODY));
+
+      expectInfoGet().flush(INFO);
+      expectPost().flush(REDIRECT);
+
+      expectSingle(result, REDIRECT);
+    });
+
+    it('cancels the shared GET / only when every caller has left', () => {
+      const first = service.instanceInfo().subscribe();
+      const second = service.instanceInfo().subscribe();
+      const req = expectInfoGet();
+
+      first.unsubscribe();
+      expect(req.cancelled).toBe(false);
+      second.unsubscribe();
+      expect(req.cancelled).toBe(true);
+    });
+
+    it('sends a new GET / after a failed one', () => {
+      record(service.instanceInfo());
+      expectInfoGet().error(new ProgressEvent('error'));
+
+      const again = record(service.instanceInfo());
+      expectInfoGet().flush(INFO);
+      expectSingle(again, INFO);
+    });
+
+    it('does not share a GET / across origins', () => {
+      record(service.instanceInfo());
+      TestBed.inject(SettingsService).update({ instanceUrl: 'https://dl.example.com' });
+      record(service.instanceInfo());
+
+      expectInfoGet().flush(INFO);
+      http.expectOne({ method: 'GET', url: 'https://dl.example.com/' }).flush(INFO);
+    });
+  });
+
+  describe('sessions', () => {
+    const SITEKEY_INFO: InstanceInfo = {
+      ...INFO,
+      cobalt: { ...INFO.cobalt, turnstileSitekey: '1x00000000000000000000AA' },
+    };
+    const KEY = '0f1e2d3c-4b5a-4968-8776-655443322110';
+    const SESSION = `${ORIGIN}/session`;
+    const JWT_INVALID_ANSWER: ErrorResponse = { status: 'error', error: { code: JWT_INVALID } };
+
+    let answers: Subject<string | null>[];
+
+    beforeEach(() => {
+      answers = [];
+      // A fresh injector with a fake Turnstile whose answers the test sends.
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          { provide: API_BASE_URL, useValue: ORIGIN },
+          { provide: SETTINGS_STORAGE, useValue: null },
+          {
+            provide: TurnstileService,
+            useValue: {
+              answer: () => {
+                const answer = new Subject<string | null>();
+                answers.push(answer);
+                return answer;
+              },
+              reset: () => undefined,
+            },
+          },
+        ],
+      });
+      service = TestBed.inject(ApiService);
+      http = TestBed.inject(HttpTestingController);
+    });
+
+    function solve(answer: string | null): void {
+      const subject = answers.at(-1);
+      if (subject === undefined) {
+        throw new Error('nobody asked for an answer');
+      }
+      subject.next(answer);
+      subject.complete();
+    }
+
+    function expectSessionPost(token: string) {
+      const req = http.expectOne({ method: 'POST', url: SESSION });
+      req.flush({ token, exp: 60 });
+    }
+
+    it('waits for the answer, then sends POST /session with it', () => {
+      record(service.request(BODY));
+      expectInfoGet().flush(SITEKEY_INFO);
+      http.expectNone(SESSION);
+
+      solve('answer-1');
+      const session = http.expectOne({ method: 'POST', url: SESSION });
+      expect(session.request.headers.get('cf-turnstile-response')).toBe('answer-1');
+      session.flush({ token: 't1', exp: 60 });
+      expectPost().flush(REDIRECT);
+    });
+
+    it('sends the Bearer token with POST /', () => {
+      const result = record(service.request(BODY));
+      expectInfoGet().flush(SITEKEY_INFO);
+      solve('answer-1');
+      expectSessionPost('t1');
+
+      const post = expectPost();
+      expect(post.request.headers.get('Authorization')).toBe('Bearer t1');
+      post.flush(REDIRECT);
+      expectSingle(result, REDIRECT);
+    });
+
+    it('reuses the session for the next request', () => {
+      record(service.request(BODY));
+      expectInfoGet().flush(SITEKEY_INFO);
+      solve('answer-1');
+      expectSessionPost('t1');
+      expectPost().flush(REDIRECT);
+
+      record(service.request(BODY));
+      http.expectNone(SESSION);
+      expect(expectPost().request.headers.get('Authorization')).toBe('Bearer t1');
+      expect(answers).toHaveLength(1);
+    });
+
+    it('prefers the API key and asks for no session', () => {
+      TestBed.inject(SettingsService).update({ apiKey: KEY });
+      record(service.request(BODY));
+      expectInfoGet().flush(SITEKEY_INFO);
+
+      expect(answers).toEqual([]);
+      http.expectNone(SESSION);
+      expect(expectPost().request.headers.get('Authorization')).toBe(`Api-Key ${KEY}`);
+    });
+
+    it('sends no header and asks for no session without a sitekey', () => {
+      record(service.request(BODY));
+      expectInfoGet().flush(INFO);
+
+      expect(answers).toEqual([]);
+      expect(expectPost().request.headers.has('Authorization')).toBe(false);
+    });
+
+    it('emits the session error and sends no POST /', () => {
+      const result = record(service.request(BODY));
+      expectInfoGet().flush(SITEKEY_INFO);
+      solve('answer-1');
+      const error: ErrorResponse = {
+        status: 'error',
+        error: { code: 'error.api.auth.turnstile.invalid' },
+      };
+      http.expectOne(SESSION).flush(error, { status: 400, statusText: 'Bad Request' });
+
+      http.expectNone({ method: 'POST', url: ENDPOINT });
+      expectSingle(result, error);
+    });
+
+    it('emits captcha_too_long when the widget never solves', () => {
+      const result = record(service.request(BODY));
+      expectInfoGet().flush(SITEKEY_INFO);
+      solve(null);
+
+      http.expectNone(SESSION);
+      expectSingle(result, clientError('error.captcha_too_long'));
+    });
+
+    it('sends POST / without a header when the instance has no sessions after all', () => {
+      record(service.request(BODY));
+      expectInfoGet().flush(SITEKEY_INFO);
+      solve('answer-1');
+      http
+        .expectOne(SESSION)
+        .flush(
+          { status: 'error', error: { code: 'error.api.auth.not_configured' } },
+          { status: 400, statusText: 'Bad Request' },
+        );
+
+      expect(expectPost().request.headers.has('Authorization')).toBe(false);
+    });
+
+    it('gets a new session and retries once after jwt.invalid', () => {
+      const result = record(service.request(BODY));
+      expectInfoGet().flush(SITEKEY_INFO);
+      solve('answer-1');
+      expectSessionPost('t1');
+      expectPost().flush(JWT_INVALID_ANSWER, { status: 400, statusText: 'Bad Request' });
+
+      solve('answer-2');
+      expectSessionPost('t2');
+      const retry = expectPost();
+      expect(retry.request.headers.get('Authorization')).toBe('Bearer t2');
+      retry.flush(REDIRECT);
+
+      expectSingle(result, REDIRECT);
+    });
+
+    it('passes a second jwt.invalid through without a third try', () => {
+      const result = record(service.request(BODY));
+      expectInfoGet().flush(SITEKEY_INFO);
+      solve('answer-1');
+      expectSessionPost('t1');
+      expectPost().flush(JWT_INVALID_ANSWER, { status: 400, statusText: 'Bad Request' });
+      solve('answer-2');
+      expectSessionPost('t2');
+      expectPost().flush(JWT_INVALID_ANSWER, { status: 400, statusText: 'Bad Request' });
+
+      http.expectNone(SESSION);
+      http.expectNone({ method: 'POST', url: ENDPOINT });
+      expect(answers).toHaveLength(2);
+      expectSingle(result, JWT_INVALID_ANSWER);
+    });
+
+    it.each(['error.api.auth.jwt.missing', 'error.api.link.invalid'])(
+      'does not retry after %s',
+      (code) => {
+        const answer: ErrorResponse = { status: 'error', error: { code } };
+        const result = record(service.request(BODY));
+        expectInfoGet().flush(SITEKEY_INFO);
+        solve('answer-1');
+        expectSessionPost('t1');
+        expectPost().flush(answer, { status: 400, statusText: 'Bad Request' });
+
+        http.expectNone(SESSION);
+        expectSingle(result, answer);
+      },
+    );
   });
 });

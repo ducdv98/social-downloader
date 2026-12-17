@@ -5,7 +5,8 @@ import { ApiService } from '../api/api.service';
 import { DEFAULT_SETTINGS, SCHEMA_VERSION, STORAGE_KEY } from '../settings/settings';
 import { SETTINGS_STORAGE, SettingsService } from '../settings/settings.service';
 import { Downloader } from './download';
-import type { ApiRequest, ApiResponse } from '../api/contract';
+import type { ApiRequest, ApiResponse, InstanceInfo } from '../api/contract';
+import { TurnstileService } from '../auth/turnstile.service';
 import { MAX_LINK_LENGTH } from './link';
 import { SavePage } from './save-page';
 import { RESET_DELAY_MS } from './save-state';
@@ -44,6 +45,13 @@ const LINK_INVALID: ApiResponse = {
 };
 
 class FakeApi {
+  // GET / for the sitekey; the test answers it by hand, or never.
+  readonly info = new Subject<InstanceInfo | null>();
+
+  instanceInfo(): Subject<InstanceInfo | null> {
+    return this.info;
+  }
+
   readonly bodies: ApiRequest[] = [];
   readonly answers: Subject<ApiResponse>[] = [];
 
@@ -525,6 +533,108 @@ describe('SavePage: settings', () => {
   it('starts from the defaults without stored settings', () => {
     start();
     expect(TestBed.inject(SettingsService).settings()).toEqual(DEFAULT_SETTINGS);
+  });
+});
+
+describe('SavePage: the Turnstile widget', () => {
+  const SITEKEY = '1x00000000000000000000AA';
+
+  function info(turnstileSitekey?: string): InstanceInfo {
+    return {
+      cobalt: {
+        version: '0.1.0',
+        url: '',
+        startTime: '1',
+        services: [],
+        ...(turnstileSitekey === undefined ? {} : { turnstileSitekey }),
+      },
+      git: {},
+    };
+  }
+
+  let mounts: { element: HTMLElement; sitekey: string }[];
+  let unmounts: number;
+
+  beforeEach(() => {
+    mounts = [];
+    unmounts = 0;
+    TestBed.overrideProvider(TurnstileService, {
+      useValue: {
+        mount: async (element: HTMLElement, sitekey: string) => {
+          mounts.push({ element, sitekey });
+        },
+        unmount: () => {
+          unmounts += 1;
+        },
+      },
+    });
+  });
+
+  function widget(): HTMLElement | null {
+    return find<HTMLElement>('app-turnstile');
+  }
+
+  it('asks for the instance info when the page opens', () => {
+    start();
+    expect(api.info.observed).toBe(true);
+  });
+
+  it('shows no widget until the instance info arrives', () => {
+    start();
+    expect(widget()).toBeNull();
+  });
+
+  it('mounts the widget with the sitekey when the instance has one', async () => {
+    start();
+    api.info.next(info(SITEKEY));
+    await settle();
+    expect(widget()).not.toBeNull();
+    expect(mounts).toHaveLength(1);
+    expect(mounts[0].sitekey).toBe(SITEKEY);
+    expect(widget()?.contains(mounts[0].element)).toBe(true);
+  });
+
+  it('shows no widget for an instance without a sitekey', async () => {
+    start();
+    api.info.next(info());
+    await settle();
+    expect(widget()).toBeNull();
+    expect(mounts).toEqual([]);
+  });
+
+  it('shows no widget when the instance is unreachable', async () => {
+    start();
+    api.info.next(null);
+    await settle();
+    expect(widget()).toBeNull();
+  });
+
+  it('shows no widget when an API key replaces the session', async () => {
+    storage.set(
+      STORAGE_KEY,
+      JSON.stringify({
+        schemaVersion: SCHEMA_VERSION,
+        apiKey: '0f1e2d3c-4b5a-4968-8776-655443322110',
+      }),
+    );
+    start();
+    api.info.next(info(SITEKEY));
+    await settle();
+    expect(widget()).toBeNull();
+  });
+
+  it('removes the widget when the page is destroyed', async () => {
+    start();
+    api.info.next(info(SITEKEY));
+    await settle();
+    fixture.destroy();
+    expect(unmounts).toBe(1);
+  });
+
+  it('stops listening for the instance info when the page is destroyed', () => {
+    start();
+    fixture.destroy();
+    expect(api.info.observed).toBe(false);
   });
 });
 

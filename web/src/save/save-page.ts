@@ -10,6 +10,7 @@ import {
 } from '@ui-sdk/angular/segmented-control';
 import { concat, map, switchMap, timer } from 'rxjs';
 import { ApiService } from '../api/api.service';
+import { TurnstileWidget } from '../auth/turnstile-widget';
 import { MAX_LINK_LENGTH, isValidLink, linkFromHash, linkFromPaste } from './link';
 import { SaveDialogView } from './save-dialog';
 import { DOWNLOAD_MODES, isDownloadMode, requestBody } from '../settings/settings';
@@ -28,6 +29,7 @@ import { SavingHandler } from './saving-handler';
     SegmentedControlItem,
     SegmentedControlIndicator,
     SaveDialogView,
+    TurnstileWidget,
   ],
   providers: [SavingHandler],
   templateUrl: './save-page.html',
@@ -51,8 +53,20 @@ export class SavePage implements OnInit {
   protected readonly buttonText = computed(() => BUTTON_TEXT[this.state()]);
   protected readonly buttonLabel = computed(() => BUTTON_LABEL[this.state()]);
   protected readonly dialog = this.saving.dialog;
+  // cobalt state/turnstile.ts:8-16: the widget only for an instance with a
+  // sitekey, and only when no API key replaces the session.
+  protected readonly sitekey = signal<string | null>(null);
 
   ngOnInit(): void {
+    this.api
+      .instanceInfo()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((info) => {
+        const sitekey = info?.cobalt.turnstileSitekey;
+        const keySet = this.settingsService.settings().apiKey !== '';
+        this.sitekey.set(sitekey === undefined || keySet ? null : sitekey);
+      });
+
     const hash = this.document.location.hash;
     if (hash === '') {
       return;

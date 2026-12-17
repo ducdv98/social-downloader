@@ -1,4 +1,6 @@
 import { APP_BASE_HREF } from '@angular/common';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -14,10 +16,17 @@ describe('App', () => {
       imports: [App],
       providers: [
         provideRouter(routes),
+        // The save page asks for the instance info on load; nothing leaves the test.
+        provideHttpClient(),
+        provideHttpClientTesting(),
         { provide: APP_BASE_HREF, useValue: '/' },
         { provide: SETTINGS_STORAGE, useValue: null },
       ],
     }).compileComponents();
+  });
+
+  afterEach(() => {
+    TestBed.inject(HttpTestingController).match(() => true);
   });
 
   it('should create the app', () => {

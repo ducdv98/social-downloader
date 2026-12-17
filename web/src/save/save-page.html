@@ -40,5 +40,8 @@
     </div>
     <button uiButton type="button" [disabled]="busy()" (action)="paste()">paste</button>
   </div>
+  @if (sitekey(); as key) {
+    <app-turnstile [sitekey]="key" />
+  }
   <app-save-dialog [dialog]="dialog()" (closed)="closeDialog()" />
 </main>

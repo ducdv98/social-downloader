@@ -1,4 +1,5 @@
 import { TIMED_OUT, UNREACHABLE } from '../api/api.service';
+import { CAPTCHA_TOO_LONG } from '../auth/session.service';
 import {
   ERROR_MESSAGES,
   GENERIC,
@@ -26,18 +27,22 @@ describe('client codes', () => {
     expect(LOCAL_PROCESSING_UNSUPPORTED).toBe('error.api.local_processing.unsupported');
   });
 
-  it.each([UNREACHABLE, TIMED_OUT, UNKNOWN_RESPONSE, TUNNEL_PROBE, LOCAL_PROCESSING_UNSUPPORTED])(
-    'has a text for %s',
-    (code) => {
-      expect(ERROR_MESSAGES.has(code)).toBe(true);
-    },
-  );
+  it.each([
+    UNREACHABLE,
+    TIMED_OUT,
+    UNKNOWN_RESPONSE,
+    TUNNEL_PROBE,
+    LOCAL_PROCESSING_UNSUPPORTED,
+    CAPTCHA_TOO_LONG,
+  ])('has a text for %s', (code) => {
+    expect(ERROR_MESSAGES.has(code)).toBe(true);
+  });
 });
 
 describe('ERROR_MESSAGES', () => {
   it('keys every text by a full code', () => {
     for (const code of ERROR_MESSAGES.keys()) {
-      expect(code).toMatch(/^error\.(api|tunnel)\.[a-z_.]+$/);
+      expect(code).toMatch(/^error\.((api|tunnel)\.)?[a-z_.]+$/);
     }
   });
 

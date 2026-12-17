@@ -63,3 +63,32 @@ Option 2 (`web/src/settings/settings.ts`, `settings.service.ts`):
   for the `storage` event either).
 - Session tokens and the Turnstile widget (the rest of 10.8) are a separate step: our
   `/session` needs a Turnstile answer, so they come together.
+
+## Amendment (2026-12-17): session tokens and Turnstile (the rest of 10.8)
+cobalt asks for a session only when `GET /` advertises `turnstileSitekey` and no API key
+is set (`state/turnstile.ts:8-16`), and our `/session` needs a Turnstile answer
+(`app.py:536-538`), so the two come together (`web/src/auth/`):
+
+- **`TurnstileService`** loads `https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit`
+  once, renders the widget with cobalt's options (`refresh-expired: never`,
+  `retry-interval: 800`), and hands out the answer; a request waits at most 15 s for it
+  (`error.captcha_too_long`, cobalt `api.ts:14-29`). The widget sits on the save page,
+  under the link box, only for an instance with a sitekey and no API key.
+- **`SessionService`** trades the answer for `{token, exp}` at `POST /session`
+  (`cf-turnstile-response`, 10 s), resets the widget afterwards whatever happened (an
+  answer works once), and caches the token while `expiresAt - 2 > now` (cobalt
+  `session.ts:46`). **The cache is keyed by origin**: cobalt has one cache, so after an
+  instance switch it would send the old instance's token to the new one.
+  `auth.not_configured` means "no header" (cobalt `api.ts:58`).
+- **`ApiService`** picks the header in cobalt's order (key, then session, then none) and
+  retries exactly once after `error.api.auth.jwt.invalid`, with a new session
+  (cobalt `api.ts:119-127`).
+- **Concurrent `GET /` calls share one request** (open question 72), because the save page
+  now asks for the instance info on load, to find the sitekey.
+- The response helpers moved to `web/src/api/responses.ts` (re-exported by
+  `api.service.ts`), so `SessionService` and `ApiService` don't import each other.
+
+Consequences: 10.9's Content Security Policy must allow `challenges.cloudflare.com` in
+`script-src` and `frame-src`, as cobalt's does. Cloudflare's published test keys
+(sitekey `1x00000000000000000000AA`, secrets `1x0000000000000000000000000000000AA` to
+pass and `2x0000000000000000000000000000000AA` to fail) make the flow testable locally.

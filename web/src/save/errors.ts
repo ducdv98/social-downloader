@@ -34,6 +34,11 @@ export const ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
     "couldn't test this tunnel. your browser or network configuration may be blocking access to one of the processing servers. are you sure you don't have any weird browser extensions?",
   ],
   [
+    // CAPTCHA_TOO_LONG in auth/session.service.ts: cobalt's own key (error.json:8).
+    'error.captcha_too_long',
+    "cloudflare turnstile is taking too long to check if you're not a bot. try again, but if it takes way too long again, you can try: disabling weird browser extensions, changing networks, using a different browser, or checking your device for malware.",
+  ],
+  [
     LOCAL_PROCESSING_UNSUPPORTED, // ours
     "this file has to be processed in the browser, and this web app can't do that yet. try another download mode or a different link!",
   ],
