@@ -2,6 +2,8 @@ import { APP_BASE_HREF, BrowserPlatformLocation, PlatformLocation } from '@angul
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 import { ApiService } from '../api/api.service';
+import { DEFAULT_SETTINGS, SCHEMA_VERSION, STORAGE_KEY } from '../settings/settings';
+import { SETTINGS_STORAGE, SettingsService } from '../settings/settings.service';
 import { Downloader } from './download';
 import type { ApiRequest, ApiResponse } from '../api/contract';
 import { MAX_LINK_LENGTH } from './link';
@@ -90,6 +92,7 @@ class FakeDownloader {
 
 let api: FakeApi;
 let downloader: FakeDownloader;
+let storage: Map<string, string>;
 let fixture: ComponentFixture<SavePage>;
 
 function start(): void {
@@ -192,6 +195,7 @@ beforeEach(() => {
   setUrl('/');
   api = new FakeApi();
   downloader = new FakeDownloader();
+  storage = new Map();
   TestBed.configureTestingModule({
     providers: [
       // TestBed's default FakeNavigationPlatformLocation never touches jsdom's
@@ -200,6 +204,15 @@ beforeEach(() => {
       { provide: APP_BASE_HREF, useValue: '/' },
       { provide: ApiService, useValue: api },
       { provide: Downloader, useValue: downloader },
+      // Only the Storage methods SettingsService calls; jsdom's localStorage stays untouched.
+      {
+        provide: SETTINGS_STORAGE,
+        useValue: {
+          getItem: (key: string) => storage.get(key) ?? null,
+          setItem: (key: string, value: string) => storage.set(key, value),
+          removeItem: (key: string) => storage.delete(key),
+        },
+      },
     ],
   });
 });
@@ -311,14 +324,14 @@ describe('SavePage: submit', () => {
   it('sends the link and the auto mode on Enter', () => {
     type(LINK);
     press('Enter');
-    expect(api.bodies).toEqual([{ url: LINK, downloadMode: 'auto' }]);
+    expect(api.bodies).toEqual([{ url: LINK }]);
   });
 
   it('sends the link when the download button is pressed', () => {
     type(LINK);
     downloadButton()?.click();
     render();
-    expect(api.bodies).toEqual([{ url: LINK, downloadMode: 'auto' }]);
+    expect(api.bodies).toEqual([{ url: LINK }]);
   });
 
   it.each(['', 'not a link', 'ftp://example.com/a'])('sends nothing on Enter with %j', (text) => {
@@ -336,14 +349,18 @@ describe('SavePage: submit', () => {
     expect(api.bodies).toEqual([{ url: LINK, downloadMode: 'audio' }]);
   });
 
-  it.each(['auto', 'audio', 'mute'])('sends %s after switching to it', (mode) => {
+  it.each([
+    { mode: 'auto', body: { url: LINK } },
+    { mode: 'audio', body: { url: LINK, downloadMode: 'audio' } },
+    { mode: 'mute', body: { url: LINK, downloadMode: 'mute' } },
+  ])('sends $mode after switching to it (auto, the default, is left out)', ({ mode, body }) => {
     modeItem(mode === 'auto' ? 'mute' : 'auto').click();
     render();
     modeItem(mode).click();
     render();
     type(LINK);
     press('Enter');
-    expect(api.bodies[0]?.downloadMode).toBe(mode);
+    expect(api.bodies).toEqual([body]);
   });
 
   it('sends a second Enter while the first request runs only once', () => {
@@ -451,6 +468,63 @@ describe('SavePage: button states', () => {
     fixture.destroy();
     await vi.advanceTimersByTimeAsync(RESET_DELAY_MS);
     expect(state()).toBe('done');
+  });
+});
+
+describe('SavePage: settings', () => {
+  function storeSettings(fields: Record<string, unknown>): void {
+    storage.set(STORAGE_KEY, JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...fields }));
+  }
+
+  it('checks the stored mode in the switcher', () => {
+    storeSettings({ downloadMode: 'mute' });
+    start();
+    expect(checkedMode()).toBe('mute');
+  });
+
+  it('remembers the mode chosen in the switcher', () => {
+    start();
+    modeItem('audio').click();
+    render();
+    expect(TestBed.inject(SettingsService).settings().downloadMode).toBe('audio');
+    expect(JSON.parse(storage.get(STORAGE_KEY) ?? 'null')).toEqual({
+      schemaVersion: SCHEMA_VERSION,
+      downloadMode: 'audio',
+    });
+  });
+
+  it('sends the stored settings that differ from the defaults', () => {
+    storeSettings({ audioFormat: 'opus', audioBitrate: '320', convertGif: false });
+    start();
+    type(LINK);
+    press('Enter');
+    expect(api.bodies).toEqual([
+      { url: LINK, audioFormat: 'opus', audioBitrate: '320', convertGif: false },
+    ]);
+  });
+
+  it('never sends the instance or the key in the body', () => {
+    storeSettings({
+      instanceUrl: 'https://dl.example.com',
+      apiKey: '0f1e2d3c-4b5a-4968-8776-655443322110',
+    });
+    start();
+    type(LINK);
+    press('Enter');
+    expect(api.bodies).toEqual([{ url: LINK }]);
+  });
+
+  it('sends settings changed after the page opened', () => {
+    start();
+    TestBed.inject(SettingsService).update({ videoQuality: '720' });
+    type(LINK);
+    press('Enter');
+    expect(api.bodies).toEqual([{ url: LINK, videoQuality: '720' }]);
+  });
+
+  it('starts from the defaults without stored settings', () => {
+    start();
+    expect(TestBed.inject(SettingsService).settings()).toEqual(DEFAULT_SETTINGS);
   });
 });
 
@@ -594,7 +668,7 @@ describe('SavePage: paste', () => {
     await settle();
     expect(readText).toHaveBeenCalledTimes(1);
     expect(input().value).toBe(LINK);
-    expect(api.bodies).toEqual([{ url: LINK, downloadMode: 'auto' }]);
+    expect(api.bodies).toEqual([{ url: LINK }]);
     expect(buttonText()).toBe('...');
   });
 
@@ -674,7 +748,7 @@ describe('SavePage: the #<url> prefill', () => {
     setUrl(`/#${encodeURIComponent(LINK)}`);
     start();
     expect(input().value).toBe(LINK);
-    expect(api.bodies).toEqual([{ url: LINK, downloadMode: 'auto' }]);
+    expect(api.bodies).toEqual([{ url: LINK }]);
     expect(buttonText()).toBe('...');
   });
 

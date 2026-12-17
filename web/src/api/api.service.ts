@@ -1,6 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, TimeoutError, catchError, map, of, switchMap, timeout } from 'rxjs';
+import { SettingsService } from '../settings/settings.service';
 import { API_BASE_URL } from './api-url';
 import type { ApiRequest, ApiResponse, ErrorResponse, InstanceInfo } from './contract';
 
@@ -55,14 +56,15 @@ interface InfoCache {
 @Injectable({ providedIn: 'root' })
 export class ApiService {
   private readonly http = inject(HttpClient);
-  private readonly origin = inject(API_BASE_URL);
+  private readonly defaultOrigin = inject(API_BASE_URL);
+  private readonly settings = inject(SettingsService);
   private cache: InfoCache | null = null;
 
   instanceInfo(): Observable<InstanceInfo | null> {
-    if (this.cache !== null && this.cache.origin === this.origin) {
+    const origin = this.currentOrigin();
+    if (this.cache !== null && this.cache.origin === origin) {
       return of(this.cache.info);
     }
-    const origin = this.origin;
     return this.http.get<unknown>(`${origin}/`, { redirect: 'manual' }).pipe(
       timeout(INFO_TIMEOUT_MS),
       map((body) => {
@@ -77,14 +79,21 @@ export class ApiService {
   }
 
   request(body: ApiRequest): Observable<ApiResponse> {
+    // Origin and key are read together now, so they always belong to each other.
+    const origin = this.currentOrigin();
+    const authorization = this.authorization();
     return this.instanceInfo().pipe(
       switchMap((info) => {
         if (info === null) {
           return of(clientError(UNREACHABLE));
         }
         return this.http
-          .post<ApiResponse>(`${this.origin}/`, body, {
-            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          .post<ApiResponse>(`${origin}/`, body, {
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+              ...authorization,
+            },
             redirect: 'manual',
           })
           .pipe(
@@ -112,5 +121,17 @@ export class ApiService {
         map((response) => response.status === 200),
         catchError(() => of(false)),
       );
+  }
+
+  // A custom instance (settings) wins over the build-time WEB_DEFAULT_API.
+  private currentOrigin(): string {
+    const custom = this.settings.settings().instanceUrl;
+    return custom === '' ? this.defaultOrigin : custom;
+  }
+
+  // cobalt api.ts:31-35. Only POST / carries it; GET / and the probe don't.
+  private authorization(): Record<string, string> {
+    const key = this.settings.settings().apiKey;
+    return key === '' ? {} : { Authorization: `Api-Key ${key}` };
   }
 }

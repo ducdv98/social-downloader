@@ -1,0 +1,54 @@
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 640px;
+  margin: 48px auto;
+  padding: 0 16px;
+}
+section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.field .row input,
+.field .row [uiPasswordInput] {
+  flex: 1;
+}
+[uiPasswordInput] {
+  display: flex;
+  gap: 4px;
+}
+[uiPasswordInput] input {
+  flex: 1;
+}
+.options {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.help,
+.error {
+  margin: 0;
+  font-size: 13px;
+}
+.help {
+  opacity: 0.7;
+}
+.reset {
+  align-self: flex-start;
+}

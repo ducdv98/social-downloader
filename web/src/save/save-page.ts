@@ -10,17 +10,11 @@ import {
 } from '@ui-sdk/angular/segmented-control';
 import { concat, map, switchMap, timer } from 'rxjs';
 import { ApiService } from '../api/api.service';
-import type { DownloadMode } from '../api/contract';
 import { MAX_LINK_LENGTH, isValidLink, linkFromHash, linkFromPaste } from './link';
 import { SaveDialogView } from './save-dialog';
-import {
-  BUTTON_LABEL,
-  BUTTON_TEXT,
-  DOWNLOAD_MODES,
-  type DownloadState,
-  RESET_DELAY_MS,
-  isDownloadMode,
-} from './save-state';
+import { DOWNLOAD_MODES, isDownloadMode, requestBody } from '../settings/settings';
+import { SettingsService } from '../settings/settings.service';
+import { BUTTON_LABEL, BUTTON_TEXT, type DownloadState, RESET_DELAY_MS } from './save-state';
 import { SavingHandler } from './saving-handler';
 
 @Component({
@@ -45,11 +39,12 @@ export class SavePage implements OnInit {
   private readonly location = inject(Location);
   private readonly destroyRef = inject(DestroyRef);
   private readonly saving = inject(SavingHandler);
+  private readonly settingsService = inject(SettingsService);
 
   protected readonly maxLength = MAX_LINK_LENGTH;
   protected readonly modes = DOWNLOAD_MODES;
   protected readonly link = signal('');
-  protected readonly mode = signal<DownloadMode>('auto');
+  protected readonly mode = computed(() => this.settingsService.settings().downloadMode);
   protected readonly state = signal<DownloadState>('idle');
   protected readonly busy = computed(() => this.state() !== 'idle');
   protected readonly downloadable = computed(() => isValidLink(this.link()));
@@ -77,7 +72,7 @@ export class SavePage implements OnInit {
     }
     this.state.set('think');
     this.api
-      .request({ url: this.link(), downloadMode: this.mode() })
+      .request(requestBody(this.link(), this.settingsService.settings()))
       .pipe(
         // `check` comes and goes inside save(); the reset starts once save() completes.
         switchMap((response) =>
@@ -111,7 +106,7 @@ export class SavePage implements OnInit {
 
   protected setMode(value: string | null): void {
     if (isDownloadMode(value)) {
-      this.mode.set(value);
+      this.settingsService.update({ downloadMode: value });
     }
   }
 

@@ -1,8 +1,4 @@
-import type { DownloadMode } from '../api/contract';
-
 export type DownloadState = 'idle' | 'think' | 'check' | 'done' | 'error';
-
-export const DOWNLOAD_MODES: readonly DownloadMode[] = ['auto', 'audio', 'mute'];
 
 export const RESET_DELAY_MS = 1500;
 
@@ -21,7 +17,3 @@ export const BUTTON_LABEL: Readonly<Record<DownloadState, string>> = {
   done: 'downloading done',
   error: 'downloading error',
 };
-
-export function isDownloadMode(value: string | null): value is DownloadMode {
-  return DOWNLOAD_MODES.some((mode) => mode === value);
-}

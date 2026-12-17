@@ -12,3 +12,6 @@ export type SessionResponse = Schemas['SessionResponse'];
 export type DownloadMode = Schemas['DownloadMode'];
 export type ErrorInfo = Schemas['ErrorInfo'];
 export type PickerItem = Schemas['PickerItem'];
+export type VideoQuality = Schemas['VideoQuality'];
+export type AudioFormat = Schemas['AudioFormat'];
+export type AudioBitrate = Schemas['AudioBitrate'];

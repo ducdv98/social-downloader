@@ -2,6 +2,7 @@ import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Observable, TimeoutError } from 'rxjs';
+import { SETTINGS_STORAGE, SettingsService } from '../settings/settings.service';
 import { API_BASE_URL } from './api-url';
 import {
   ApiService,
@@ -213,6 +214,8 @@ describe('ApiService', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: ORIGIN },
+        // Settings live in memory only; jsdom's localStorage stays untouched.
+        { provide: SETTINGS_STORAGE, useValue: null },
       ],
     });
     service = TestBed.inject(ApiService);
@@ -504,6 +507,89 @@ describe('ApiService', () => {
 
       http.expectNone(() => true);
       expectSingle(result, false);
+    });
+  });
+
+  describe('settings: instance and key', () => {
+    const CUSTOM = 'https://dl.example.com';
+    const KEY = '0f1e2d3c-4b5a-4968-8776-655443322110';
+    let settings: SettingsService;
+
+    beforeEach(() => {
+      settings = TestBed.inject(SettingsService);
+    });
+
+    it('sends GET / and POST / to the custom instance', () => {
+      settings.update({ instanceUrl: CUSTOM });
+      const result = record(service.request(BODY));
+
+      http.expectOne({ method: 'GET', url: `${CUSTOM}/` }).flush(INFO);
+      http.expectOne({ method: 'POST', url: `${CUSTOM}/` }).flush(REDIRECT);
+
+      expectSingle(result, REDIRECT);
+    });
+
+    it('goes back to the default instance when the custom one is cleared', () => {
+      settings.update({ instanceUrl: CUSTOM });
+      settings.update({ instanceUrl: '' });
+      record(service.request(BODY));
+
+      expectInfoGet().flush(INFO);
+      expectPost().flush(REDIRECT);
+    });
+
+    it('asks the new instance for its info after a switch, and the old one again after', () => {
+      record(service.instanceInfo());
+      expectInfoGet().flush(INFO);
+
+      settings.update({ instanceUrl: CUSTOM });
+      record(service.instanceInfo());
+      http.expectOne({ method: 'GET', url: `${CUSTOM}/` }).flush(INFO);
+
+      settings.update({ instanceUrl: '' });
+      record(service.instanceInfo());
+      expectInfoGet().flush(INFO);
+    });
+
+    it('sends no Authorization header without a key', () => {
+      record(service.request(BODY));
+      expectInfoGet().flush(INFO);
+
+      expect(expectPost().request.headers.has('Authorization')).toBe(false);
+    });
+
+    it('sends Authorization: Api-Key <key> with POST / only', () => {
+      settings.update({ apiKey: KEY });
+      record(service.request(BODY));
+
+      const info = expectInfoGet();
+      expect(info.request.headers.has('Authorization')).toBe(false);
+      info.flush(INFO);
+
+      const post = expectPost();
+      expect(post.request.headers.get('Authorization')).toBe(`Api-Key ${KEY}`);
+      expect(post.request.headers.get('Accept')).toBe('application/json');
+      expect(post.request.headers.get('Content-Type')).toBe('application/json');
+    });
+
+    it('sends no key with the tunnel probe', () => {
+      settings.update({ apiKey: KEY });
+      record(service.probeTunnel(`${ORIGIN}/tunnel?id=1`));
+
+      const probe = http.expectOne(`${ORIGIN}/tunnel?id=1&p=1`);
+      expect(probe.request.headers.has('Authorization')).toBe(false);
+      probe.flush('');
+    });
+
+    it('keeps the origin and key read at call time while GET / is pending', () => {
+      settings.update({ instanceUrl: CUSTOM, apiKey: KEY });
+      record(service.request(BODY));
+      settings.update({ instanceUrl: '', apiKey: '' });
+
+      http.expectOne({ method: 'GET', url: `${CUSTOM}/` }).flush(INFO);
+      const post = http.expectOne({ method: 'POST', url: `${CUSTOM}/` });
+      expect(post.request.headers.get('Authorization')).toBe(`Api-Key ${KEY}`);
+      post.flush(REDIRECT);
     });
   });
 });

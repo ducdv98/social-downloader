@@ -37,6 +37,13 @@ module.exports = defineConfig([
   {
     files: ['**/*.html'],
     extends: [angular.configs.templateRecommended, angular.configs.templateAccessibility],
-    rules: {},
+    rules: {
+      // HTML counts <button> as labelable, and UI SDK switches are buttons
+      // wrapped in their label; the rule's default list leaves button out.
+      '@angular-eslint/template/label-has-associated-control': [
+        'error',
+        { controlComponents: ['button'] },
+      ],
+    },
   },
 ]);

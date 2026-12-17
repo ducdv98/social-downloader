@@ -1,22 +1,9 @@
-import {
-  BUTTON_LABEL,
-  BUTTON_TEXT,
-  DOWNLOAD_MODES,
-  type DownloadState,
-  RESET_DELAY_MS,
-  isDownloadMode,
-} from './save-state';
+import { BUTTON_LABEL, BUTTON_TEXT, type DownloadState, RESET_DELAY_MS } from './save-state';
 
-// Step 10.4b: the download button's states and the download modes
+// Step 10.4b: the download button's states
 // (cobalt web/src/components/save/buttons/DownloadButton.svelte, i18n/en/a11y/save.json).
 
 const STATES: readonly DownloadState[] = ['idle', 'think', 'check', 'done', 'error'];
-
-describe('DOWNLOAD_MODES', () => {
-  it("lists cobalt's three modes in the switcher's order", () => {
-    expect(DOWNLOAD_MODES).toEqual(['auto', 'audio', 'mute']);
-  });
-});
 
 describe('RESET_DELAY_MS', () => {
   it('is 1500 ms, as in DownloadButton.svelte:46', () => {
@@ -53,15 +40,5 @@ describe('BUTTON_LABEL', () => {
 
   it('has an entry for every state and nothing else', () => {
     expect(Object.keys(BUTTON_LABEL).sort()).toEqual([...STATES].sort());
-  });
-});
-
-describe('isDownloadMode', () => {
-  it.each(['auto', 'audio', 'mute'])('accepts %s', (value) => {
-    expect(isDownloadMode(value)).toBe(true);
-  });
-
-  it.each([null, '', 'Auto', 'AUDIO', 'video', ' auto', 'auto '])('rejects %j', (value) => {
-    expect(isDownloadMode(value)).toBe(false);
   });
 });

@@ -1,0 +1,178 @@
+<main class="settings">
+  <section aria-labelledby="video-heading">
+    <h2 id="video-heading">video</h2>
+    <div class="row">
+      <span id="quality-label">quality</span>
+      <ng-container
+        uiSelect
+        [items]="qualities"
+        [value]="settings().videoQuality"
+        (valueChange)="setVideoQuality($event)"
+      >
+        <button uiSelectTrigger aria-labelledby="quality-label" class="quality">
+          <span uiSelectValue></span>
+        </button>
+        <div *uiSelectContent class="options">
+          @for (q of qualities; track q) {
+            <div uiSelectItem [value]="q">{{ q }}</div>
+          }
+        </div>
+      </ng-container>
+    </div>
+    <label class="row">
+      allow h265 for videos
+      <button
+        uiSwitch
+        data-setting="allowH265"
+        [checked]="settings().allowH265"
+        (checkedChange)="setToggle('allowH265', $event)"
+      >
+        <span uiSwitchThumb></span>
+      </button>
+    </label>
+    <label class="row">
+      convert gifs to .gif
+      <button
+        uiSwitch
+        data-setting="convertGif"
+        [checked]="settings().convertGif"
+        (checkedChange)="setToggle('convertGif', $event)"
+      >
+        <span uiSwitchThumb></span>
+      </button>
+    </label>
+  </section>
+
+  <section aria-labelledby="audio-heading">
+    <h2 id="audio-heading">audio</h2>
+    <div class="row">
+      <span id="format-label">format</span>
+      <ng-container
+        uiSelect
+        [items]="formats"
+        [value]="settings().audioFormat"
+        (valueChange)="setAudioFormat($event)"
+      >
+        <button uiSelectTrigger aria-labelledby="format-label" class="format">
+          <span uiSelectValue></span>
+        </button>
+        <div *uiSelectContent class="options">
+          @for (f of formats; track f) {
+            <div uiSelectItem [value]="f">{{ f }}</div>
+          }
+        </div>
+      </ng-container>
+    </div>
+    <div class="row">
+      <span id="bitrate-label">bitrate (kbps)</span>
+      <ng-container
+        uiSelect
+        [items]="bitrates"
+        [value]="settings().audioBitrate"
+        (valueChange)="setAudioBitrate($event)"
+      >
+        <button uiSelectTrigger aria-labelledby="bitrate-label" class="bitrate">
+          <span uiSelectValue></span>
+        </button>
+        <div *uiSelectContent class="options">
+          @for (b of bitrates; track b) {
+            <div uiSelectItem [value]="b">{{ b }}</div>
+          }
+        </div>
+      </ng-container>
+    </div>
+    <label class="row">
+      download the original sound on tiktok
+      <button
+        uiSwitch
+        data-setting="tiktokFullAudio"
+        [checked]="settings().tiktokFullAudio"
+        (checkedChange)="setToggle('tiktokFullAudio', $event)"
+      >
+        <span uiSwitchThumb></span>
+      </button>
+    </label>
+  </section>
+
+  <section aria-labelledby="instance-heading">
+    <h2 id="instance-heading">instance</h2>
+    <form class="field" (submit)="$event.preventDefault(); saveInstance()">
+      <label for="instance-url">processing instance url</label>
+      <div class="row">
+        <input
+          uiInput
+          id="instance-url"
+          name="instanceUrl"
+          [(value)]="instanceDraft"
+          placeholder="https://instance.url.example/"
+          spellcheck="false"
+          autocomplete="off"
+          [attr.aria-invalid]="!instanceValid()"
+          aria-describedby="instance-help"
+        />
+        <button uiButton type="submit" class="save-instance" [disabled]="!instanceValid()">
+          save
+        </button>
+      </div>
+      @if (!instanceValid()) {
+        <p class="error" role="alert">enter an http or https url, or leave it empty.</p>
+      }
+      <p id="instance-help" class="help">
+        leave it empty to use the default instance. changing it removes the access key. we have no
+        control over other instances, so only use ones hosted by people you trust.
+      </p>
+    </form>
+    <label class="row">
+      always tunnel files through the instance
+      <button
+        uiSwitch
+        data-setting="alwaysProxy"
+        [checked]="settings().alwaysProxy"
+        (checkedChange)="setToggle('alwaysProxy', $event)"
+      >
+        <span uiSwitchThumb></span>
+      </button>
+    </label>
+  </section>
+
+  <section aria-labelledby="key-heading">
+    <h2 id="key-heading">access key</h2>
+    <form class="field" (submit)="$event.preventDefault(); saveApiKey()">
+      <label for="api-key">api key</label>
+      <div class="row">
+        <div uiPasswordInput [(value)]="apiKeyDraft">
+          <input
+            uiPasswordInputControl
+            id="api-key"
+            name="apiKey"
+            placeholder="00000000-0000-0000-0000-000000000000"
+            spellcheck="false"
+            autocomplete="off"
+            [attr.aria-invalid]="!apiKeyValid()"
+            aria-describedby="key-help"
+          />
+          <button
+            uiPasswordInputToggle
+            type="button"
+            #toggle="uiPasswordInputToggle"
+            [attr.aria-label]="toggle.state().visible ? 'hide the key' : 'show the key'"
+          >
+            {{ toggle.state().visible ? 'hide' : 'show' }}
+          </button>
+        </div>
+        <button uiButton type="submit" class="save-key" [disabled]="!apiKeyValid()">save</button>
+      </div>
+      @if (!apiKeyValid()) {
+        <p class="error" role="alert">
+          an access key looks like 00000000-0000-0000-0000-000000000000.
+        </p>
+      }
+      <p id="key-help" class="help">
+        the instance gets this key with every request instead of other authentication methods. make
+        sure the instance supports api keys!
+      </p>
+    </form>
+  </section>
+
+  <button uiButton type="button" class="reset" (action)="reset()">reset all settings</button>
+</main>
