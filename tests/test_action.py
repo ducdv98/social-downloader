@@ -1678,3 +1678,70 @@ def test_decide_picker_audio_filename(
     assert isinstance(plan, PickerPlan)
     assert plan.audio is not None
     assert plan.audio.filename == expected
+
+
+# --- filename attributes: the style decides the name (ADR 0009 Half B) ---
+
+from social_downloader.domain.filename import FilenameAttributes  # noqa: E402
+
+_ATTRS = FilenameAttributes(service="tumblr", id="7", title="Hi", author="bob")
+
+
+def test_attributes_name_a_video_with_the_style() -> None:
+    result = replace(_result(), filename_attributes=_ATTRS)
+    plan = plan_action(
+        result,
+        "video",
+        audio_format="mp3",
+        audio_bitrate="128",
+        convert_gif=True,
+        filename_style="pretty",
+    )
+    assert isinstance(plan, RedirectPlan)
+    assert plan.filename == "Hi - bob (tumblr).mp4"
+
+
+def test_attributes_name_a_muted_video_with_the_mute_tag() -> None:
+    result = replace(_result(), filename_attributes=_ATTRS)
+    plan = plan_action(
+        result,
+        "mute",
+        audio_format="mp3",
+        audio_bitrate="128",
+        convert_gif=True,
+        filename_style="classic",
+    )
+    assert isinstance(plan, TunnelPlan)
+    assert plan.filename == "tumblr_7_mute.mp4"
+
+
+def test_attributes_name_audio_and_the_format_is_added() -> None:
+    result = replace(_result(is_audio_only=True), filename_attributes=_ATTRS)
+    plan = plan_action(
+        result,
+        "audio",
+        audio_format="mp3",
+        audio_bitrate="128",
+        convert_gif=True,
+        filename_style="nerdy",
+    )
+    assert isinstance(plan, TunnelPlan)
+    assert plan.filename == "Hi - bob (tumblr, 7).mp3"
+
+
+def test_decide_passes_the_style_and_keeps_plain_names_without_attributes() -> None:
+    options = DecideOptions(
+        convert_gif=True,
+        download_mode="auto",
+        audio_format="mp3",
+        audio_bitrate="128",
+        always_proxy=False,
+        local_processing="disabled",
+        filename_style="basic",
+    )
+    styled = decide(replace(_result(), filename_attributes=_ATTRS), options)
+    assert isinstance(styled, RedirectPlan)
+    assert styled.filename == "Hi - bob ().mp4"
+    plain = decide(_result(), options)
+    assert isinstance(plain, RedirectPlan)
+    assert plain.filename == NAME

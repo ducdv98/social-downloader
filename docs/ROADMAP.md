@@ -157,7 +157,7 @@ Take one batch per session (ADR 0036). Tick boxes as you go.
 **Concepts:** string templates and sanitising filenames, `datetime` and durations, reading JSON files at startup, cookie jars and `Set-Cookie`, OAuth client credentials.
 **Reference:** `processing/create-filename.js`, `processing/cookie/` (`manager.js`, `cookie.js`), `core/env.js` (`durationLimit`), `services/pinterest.js`, `tumblr.js`, `newgrounds.js`, `ok.js`, `twitch.js`, `loom.js`, `snapchat.js`, `bilibili.js`, `reddit.js`.
 
-- [ ] 11.1 Filename styles: `filenameStyle` (`classic`, `basic`, `pretty`, `nerdy`) and `filenameAttributes` (cobalt `create-filename.js`, ADR 0009 Half B), proven by Pinterest (photo or video redirect), Tumblr and Newgrounds (both set filename attributes and can be audio only)
+- [x] 11.1 Filename styles: `filenameStyle` (`classic`, `basic`, `pretty`, `nerdy`) and `filenameAttributes` (cobalt `create-filename.js`, ADR 0009 Half B), proven by Pinterest (photo or video redirect), Tumblr and Newgrounds (both set filename attributes and can be audio only)
 - [ ] 11.2 Duration limit (`DURATION_LIMIT`, open question 47, `content.too_long`), proven by OK, Twitch (clips) and Bilibili (separate video and audio tracks → merge); then Loom and Snapchat (a picker for stories)
 - [ ] 11.3 Cookies from a file (`COOKIE_PATH`, cobalt `processing/cookie/`: a JSON file of cookies per service, updated from `Set-Cookie` answers), proven by Reddit (OAuth token, separate audio track → merge)
 

@@ -71,6 +71,7 @@ class ServiceConfig:
     tester: Callable[[dict[str, str]], bool]
     tld: str = "com"
     subdomains: frozenset[str] | Literal["*"] = frozenset()
+    pass_subdomain: bool = False  # add the matched host's subdomain to the params
 
 
 SERVICES: dict[str, ServiceConfig] = {
@@ -129,6 +130,34 @@ SERVICES: dict[str, ServiceConfig] = {
         tester=_facebook_tester,
         subdomains=frozenset({"web", "m"}),
     ),
+    "pinterest": ServiceConfig(
+        patterns=_patterns("pin/:id", "pin/:id/:garbage", "url_shortener/:shortLink"),
+        tester=lambda pattern: (
+            ("id" in pattern and len(pattern["id"]) <= 128)
+            or ("shortLink" in pattern and len(pattern["shortLink"]) <= 32)
+        ),
+        # Any subdomain and any pinterest.<tld>: clean_url rewrites the host.
+        subdomains="*",
+    ),
+    "tumblr": ServiceConfig(
+        patterns=_patterns(
+            "post/:id", "blog/view/:user/:id", ":user/:id", ":user/:id/:trackingId"
+        ),
+        tester=lambda pattern: (
+            "id" in pattern
+            and len(pattern["id"]) < 21
+            and len(pattern.get("user", "")) <= 32
+        ),
+        subdomains="*",
+        pass_subdomain=True,
+    ),
+    "newgrounds": ServiceConfig(
+        patterns=_patterns("portal/view/:id", "audio/listen/:audioId"),
+        tester=lambda pattern: (
+            ("id" in pattern and len(pattern["id"]) <= 12)
+            or ("audioId" in pattern and len(pattern["audioId"]) <= 12)
+        ),
+    ),
 }
 
 
@@ -184,6 +213,9 @@ def alias_url(url: str) -> str:
     if host == "youtu.be" and len(segments) >= 2 and segments[1]:
         return _youtube_watch_url(segments[1])
 
+    if host == "pin.it" and len(segments) == 2 and segments[1]:
+        return f"https://pinterest.com/url_shortener/{quote(segments[1], safe='')}"
+
     service_key = _service_key(host)
 
     if (
@@ -214,6 +246,8 @@ def clean_url(url: str) -> str:
     service_key = _service_key(parts.hostname)
 
     clean_netloc = parts.hostname or ""
+    if service_key == "pinterest":
+        clean_netloc = "pinterest.com"
 
     query: str = ""
     path = parts.path.removesuffix("/")
@@ -291,6 +325,8 @@ def extract(
                 return ExtractError(
                     ErrorCode.LINK_UNSUPPORTED, {"service": service_key}
                 )
+            if service.pass_subdomain:
+                params["subdomain"] = _EXTRACTOR(parts.hostname or "").subdomain
             return Extracted(service_key, params)
 
     return ExtractError(ErrorCode.LINK_UNSUPPORTED, {"service": service_key})

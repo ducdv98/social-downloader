@@ -2,11 +2,16 @@ from dataclasses import dataclass, replace
 from typing import Literal, assert_never
 
 from social_downloader.domain.extractor import ExtractResult, MediaItem, MediaType
-from social_downloader.domain.filename import gif_filename, mute_filename
+from social_downloader.domain.filename import (
+    create_filename,
+    gif_filename,
+    mute_filename,
+)
 from social_downloader.domain.options import (
     AudioBitrate,
     AudioFormat,
     DownloadMode,
+    FilenameStyle,
     LocalProcessing,
     OutputAudioFormat,
 )
@@ -55,6 +60,7 @@ class DecideOptions:
     audio_bitrate: AudioBitrate
     always_proxy: bool
     local_processing: LocalProcessing
+    filename_style: FilenameStyle = "classic"
 
 
 @dataclass(frozen=True)
@@ -91,8 +97,32 @@ def _picker_entry(item: MediaItem, *, convert_gif: bool) -> PickerEntry:
             assert_never(item.type)
 
 
+def _file_name(
+    result: ExtractResult, style: FilenameStyle, *, muted: bool = False
+) -> str:
+    attributes = result.filename_attributes
+    if attributes is not None:
+        return create_filename(
+            attributes, style, is_audio_only=False, is_audio_muted=muted
+        )
+    return mute_filename(result.filename) if muted else result.filename
+
+
+def _audio_name(result: ExtractResult, style: FilenameStyle) -> str:
+    attributes = result.filename_attributes
+    if attributes is not None:
+        return create_filename(
+            attributes, style, is_audio_only=True, is_audio_muted=False
+        )
+    return result.audio_filename
+
+
 def _audio_plan(
-    result: ExtractResult, *, audio_format: AudioFormat, audio_bitrate: AudioBitrate
+    result: ExtractResult,
+    *,
+    audio_format: AudioFormat,
+    audio_bitrate: AudioBitrate,
+    filename_style: FilenameStyle,
 ) -> TunnelPlan:
     source = result.audio_url if result.audio_url is not None else result.url
     processing: ProcessingType
@@ -114,7 +144,7 @@ def _audio_plan(
         processing=processing,
         urls=(source,),
         is_hls=result.is_hls,
-        filename=f"{result.audio_filename}.{fmt}",
+        filename=f"{_audio_name(result, filename_style)}.{fmt}",
         audio=AudioSettings(format=fmt, bitrate=audio_bitrate, copy=copy),
     )
 
@@ -146,12 +176,12 @@ def plan_action(
     audio_format: AudioFormat,
     audio_bitrate: AudioBitrate,
     convert_gif: bool,
+    filename_style: FilenameStyle = "classic",
 ) -> RedirectPlan | TunnelPlan | PickerPlan:
+    name = _file_name(result, filename_style)
     match action:
         case "photo":
-            return TunnelPlan(
-                processing="proxy", urls=(result.url,), filename=result.filename
-            )
+            return TunnelPlan(processing="proxy", urls=(result.url,), filename=name)
         case "gif":
             return TunnelPlan(
                 processing="gif",
@@ -164,14 +194,14 @@ def plan_action(
                     processing="merge",
                     urls=(result.url, result.audio_url),
                     is_hls=True,
-                    filename=result.filename,
+                    filename=name,
                     subtitles_url=result.subtitles_url,
                 )
             return TunnelPlan(
                 processing="remux",
                 urls=(result.url,),
                 is_hls=True,
-                filename=result.filename,
+                filename=name,
                 subtitles_url=result.subtitles_url,
             )
         case "mute":
@@ -179,13 +209,13 @@ def plan_action(
                 return TunnelPlan(
                     processing="proxy",
                     urls=(result.url,),
-                    filename=mute_filename(result.filename),
+                    filename=_file_name(result, filename_style, muted=True),
                 )
             return TunnelPlan(
                 processing="mute",
                 urls=(result.url,),
                 is_hls=result.is_hls,
-                filename=mute_filename(result.filename),
+                filename=_file_name(result, filename_style, muted=True),
                 subtitles_url=result.subtitles_url,
             )
         case "video":
@@ -193,29 +223,33 @@ def plan_action(
                 return TunnelPlan(
                     processing="merge",
                     urls=(result.url, result.audio_url),
-                    filename=result.filename,
+                    filename=name,
                     subtitles_url=result.subtitles_url,
                 )
             if result.subtitles_url is not None or result.needs_remux:
                 return TunnelPlan(
                     processing="remux",
                     urls=(result.url,),
-                    filename=result.filename,
+                    filename=name,
                     subtitles_url=result.subtitles_url,
                 )
             if result.needs_proxy:
-                return TunnelPlan(
-                    processing="proxy", urls=(result.url,), filename=result.filename
-                )
-            return RedirectPlan(url=result.url, filename=result.filename)
+                return TunnelPlan(processing="proxy", urls=(result.url,), filename=name)
+            return RedirectPlan(url=result.url, filename=name)
         case "audio":
             return _audio_plan(
-                result, audio_format=audio_format, audio_bitrate=audio_bitrate
+                result,
+                audio_format=audio_format,
+                audio_bitrate=audio_bitrate,
+                filename_style=filename_style,
             )
         case "picker":
             audio = (
                 _audio_plan(
-                    result, audio_format=audio_format, audio_bitrate=audio_bitrate
+                    result,
+                    audio_format=audio_format,
+                    audio_bitrate=audio_bitrate,
+                    filename_style=filename_style,
                 )
                 if result.is_audio_only
                 else None
@@ -290,6 +324,7 @@ def decide(result: ExtractResult, options: DecideOptions) -> Plan:
         audio_format=options.audio_format,
         audio_bitrate=options.audio_bitrate,
         convert_gif=options.convert_gif,
+        filename_style=options.filename_style,
     )
 
     return apply_overrides(

@@ -255,6 +255,7 @@ def get_resolver(
                 audio_bitrate=request.audio_bitrate,
                 always_proxy=request.always_proxy,
                 local_processing=request.local_processing,
+                filename_style=request.filename_style,
             ),
         )
 

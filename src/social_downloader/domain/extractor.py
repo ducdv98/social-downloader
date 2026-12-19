@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 from social_downloader.domain.errors import ExtractError
+from social_downloader.domain.filename import FilenameAttributes
 from social_downloader.domain.options import OutputAudioFormat, VideoQuality
 
 
@@ -47,6 +48,7 @@ class ExtractResult:
     best_audio: OutputAudioFormat | None = None
     items: tuple[MediaItem, ...] = ()
     headers: Mapping[str, str] = field(default_factory=dict)
+    filename_attributes: FilenameAttributes | None = None
 
 
 class Extractor(Protocol):
