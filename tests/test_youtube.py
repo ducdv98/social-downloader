@@ -168,6 +168,39 @@ def test_the_cookie_of_the_store_is_handed_to_yt_dlp(tmp_path: Path) -> None:
     assert seen == [(VIDEO_ID, "SID=abc; HSID=def")]
 
 
+def test_yt_dlp_is_limited_to_the_visionos_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR 0050: yt-dlp's default client mix returns TVHTML5 URLs that YouTube rejects
+    with 403 from a datacenter IP, and they shadow the working VisionOS URLs."""
+    import http.cookiejar
+
+    import yt_dlp
+
+    from social_downloader.extractors.youtube import ytdlp_fetch
+
+    seen: list[dict[str, Any]] = []
+
+    class FakeYoutubeDL:
+        def __init__(self, params: dict[str, Any]) -> None:
+            seen.append(params)
+            self.cookiejar = http.cookiejar.CookieJar()
+
+        def __enter__(self) -> "FakeYoutubeDL":
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def extract_info(self, url: str, download: bool) -> dict[str, Any]:
+            return _info()
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYoutubeDL)
+
+    assert ytdlp_fetch(VIDEO_ID, None)["id"] == VIDEO_ID
+    assert seen[0]["extractor_args"] == {"youtube": {"player_client": ["visionos"]}}
+
+
 # --- subtitles and dubs (ticket 13) -------------------------------------------------
 
 

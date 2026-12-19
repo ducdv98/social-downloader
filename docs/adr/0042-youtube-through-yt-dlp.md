@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-19
 - **Research:** [docs/research/youtube-stream-sources.md](../research/youtube-stream-sources.md)
+- **Amended by:** [0050](0050-youtube-visionos-client.md) (client choice: yt-dlp is limited to `visionos`)
 
 ## Context
 cobalt uses `youtubei.js` plus a V8 isolate to run YouTube's player code. No Python

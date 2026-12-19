@@ -87,6 +87,9 @@ def ytdlp_fetch(video_id: str, cookie_header: str | None) -> dict[str, Any]:
         "skip_download": True,
         "noplaylist": True,
         "js_runtimes": _js_runtimes(),
+        # yt-dlp's default client mix returns TVHTML5 URLs that YouTube rejects with 403
+        # from datacenter IPs, and they shadow the working VisionOS ones (same itags).
+        "extractor_args": {"youtube": {"player_client": ["visionos"]}},
     }
     try:
         with yt_dlp.YoutubeDL(params) as ydl:
