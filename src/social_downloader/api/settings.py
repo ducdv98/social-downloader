@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Annotated, Final, Self
 
 from pydantic import (
@@ -55,6 +56,7 @@ class Settings(BaseSettings):
     cors_wildcard: bool = True  # env: CORS_WILDCARD
     cors_url: HttpUrl | None = None  # env: CORS_URL
     disabled_services: Annotated[frozenset[str], NoDecode] = frozenset()
+    cookie_path: Path | None = None  # env: COOKIE_PATH
     duration_limit: int = DEFAULT_DURATION_LIMIT_SECONDS  # env: DURATION_LIMIT
     tunnel_lifespan: PositiveInt = TUNNEL_LIFESPAN_SECONDS
     max_ffmpeg_processes: PositiveInt = MAX_FFMPEG_PROCESSES
@@ -166,6 +168,7 @@ class Settings(BaseSettings):
         "jwt_secret",
         "cors_url",
         "api_redis_url",
+        "cookie_path",
         mode="before",
     )
     @classmethod

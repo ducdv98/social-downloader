@@ -151,7 +151,7 @@ Take one batch per session (ADR 0036). Tick boxes as you go.
 
 ## Phase 11: Easy services and their shared features
 
-**Status:** next (ADR 0036).
+**Status:** done (ADR 0036, ADRs 0037 to 0039).
 **Goal:** most of cobalt's simple services work, and each shared feature arrives with the first service that uses it, so nothing is built before something calls it.
 **Pace:** one batch per session. For a service that repeats a known pattern, Claude writes the code and tests after a short context, and the owner reviews them. A new concept (filename styles, duration limits, cookies, merging a separate audio track) keeps the full mentoring format, and the owner writes that part (ADR 0036).
 **Concepts:** string templates and sanitising filenames, `datetime` and durations, reading JSON files at startup, cookie jars and `Set-Cookie`, OAuth client credentials.
@@ -159,7 +159,7 @@ Take one batch per session (ADR 0036). Tick boxes as you go.
 
 - [x] 11.1 Filename styles: `filenameStyle` (`classic`, `basic`, `pretty`, `nerdy`) and `filenameAttributes` (cobalt `create-filename.js`, ADR 0009 Half B), proven by Pinterest (photo or video redirect), Tumblr and Newgrounds (both set filename attributes and can be audio only)
 - [x] 11.2 Duration limit (`DURATION_LIMIT`, open question 47, `content.too_long`), proven by OK, Twitch (clips) and Bilibili (separate video and audio tracks → merge); then Loom and Snapchat (a picker for stories)
-- [ ] 11.3 Cookies from a file (`COOKIE_PATH`, cobalt `processing/cookie/`: a JSON file of cookies per service, updated from `Set-Cookie` answers), proven by Reddit (OAuth token, separate audio track → merge)
+- [x] 11.3 Cookies from a file (`COOKIE_PATH`, cobalt `processing/cookie/`: a JSON file of cookies per service, updated from `Set-Cookie` answers), proven by Reddit (OAuth token, separate audio track → merge)
 
 ## Phase 12: Hard services and operations
 

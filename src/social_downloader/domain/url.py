@@ -62,6 +62,19 @@ def _facebook_tester(pattern: dict[str, str]) -> bool:
     )
 
 
+def _reddit_tester(pattern: dict[str, str]) -> bool:
+    def short(key: str, limit: int) -> bool:
+        return key in pattern and len(pattern[key]) <= limit
+
+    return (
+        (short("id", 16) and "sub" not in pattern and "user" not in pattern)
+        or (short("sub", 22) and short("id", 16))
+        or (short("user", 22) and short("id", 16))
+        or (short("sub", 22) and short("shareId", 16))
+        or short("shortId", 16)
+    )
+
+
 def _patterns(*patterns: str) -> tuple[re.Pattern[str], ...]:
     return tuple(compile_pattern(p) for p in patterns)
 
@@ -184,6 +197,24 @@ SERVICES: dict[str, ServiceConfig] = {
         tld="tv",
         subdomains=frozenset({"clips", "m"}),
     ),
+    "reddit": ServiceConfig(
+        patterns=_patterns(
+            "comments/:id",
+            "r/:sub/comments/:id",
+            "r/:sub/comments/:id/:title",
+            "r/:sub/comments/:id/comment/:commentId",
+            "user/:user/comments/:id",
+            "user/:user/comments/:id/:title",
+            "user/:user/comments/:id/comment/:commentId",
+            "r/u_:user/comments/:id",
+            "r/u_:user/comments/:id/:title",
+            "r/u_:user/comments/:id/comment/:commentId",
+            "r/:sub/s/:shareId",
+            "video/:shortId",
+        ),
+        tester=_reddit_tester,
+        subdomains="*",
+    ),
     "ok": ServiceConfig(
         patterns=_patterns("video/:id", "videoembed/:id"),
         tester=lambda pattern: "id" in pattern and len(pattern["id"]) <= 16,
@@ -283,6 +314,9 @@ def alias_url(url: str) -> str:
 
     if extracted_url.domain == "loom" and len(segments[-1]) > 32:
         return urlunsplit(parts._replace(path=f"/share/{segments[-1][-32:]}"))
+
+    if host == "v.redd.it" and len(segments) == 2 and segments[1]:
+        return f"https://www.reddit.com/video/{segments[1]}"
 
     if host == "pin.it" and len(segments) == 2 and segments[1]:
         return f"https://pinterest.com/url_shortener/{quote(segments[1], safe='')}"

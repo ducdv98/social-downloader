@@ -81,6 +81,7 @@ from social_downloader.domain.store import Store
 from social_downloader.domain.tunnel import TunnelRecord, TunnelRejected
 from social_downloader.domain.url import SERVICES, Extracted, extract, normalize_url
 from social_downloader.extractors.registry import build_registry
+from social_downloader.infra.cookies import CookieStore
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
 from social_downloader.infra.ffmpeg import FfmpegSlots
 from social_downloader.infra.http import create_http_client
@@ -298,7 +299,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     async with create_http_client() as client, contextlib.AsyncExitStack() as stack:
         app.state.settings = settings
         app.state.http_client = client
-        app.state.extractors = build_registry(client)
+        cookies = CookieStore.load(settings.cookie_path)
+        app.state.cookies = cookies
+        app.state.extractors = build_registry(client, cookies)
         if settings.api_redis_url is not None:
             redis = await stack.enter_async_context(
                 connect_redis(str(settings.api_redis_url))
@@ -343,9 +346,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     interval=KEY_RELOAD_INTERVAL_SECONDS,
                 )
             )
+        cookie_task = (
+            asyncio.create_task(cookies.flush_forever())
+            if settings.cookie_path is not None
+            else None
+        )
         try:
             yield
         finally:
+            if cookie_task is not None:
+                cookie_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await cookie_task
+                await asyncio.to_thread(cookies.flush)
             if reload_task is not None:
                 reload_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

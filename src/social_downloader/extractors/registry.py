@@ -9,15 +9,20 @@ from social_downloader.extractors.loom import LoomExtractor
 from social_downloader.extractors.newgrounds import NewgroundsExtractor
 from social_downloader.extractors.ok import OkExtractor
 from social_downloader.extractors.pinterest import PinterestExtractor
+from social_downloader.extractors.reddit import RedditExtractor
 from social_downloader.extractors.snapchat import SnapchatExtractor
 from social_downloader.extractors.streamable import StreamableExtractor
 from social_downloader.extractors.tiktok import TikTokExtractor
 from social_downloader.extractors.tumblr import TumblrExtractor
 from social_downloader.extractors.twitch import TwitchExtractor
 from social_downloader.extractors.twitter import TwitterExtractor
+from social_downloader.infra.cookies import CookieStore
 
 
-def build_registry(client: httpx.AsyncClient) -> Mapping[str, Extractor]:
+def build_registry(
+    client: httpx.AsyncClient, cookies: CookieStore | None = None
+) -> Mapping[str, Extractor]:
+    cookie_store = cookies if cookies is not None else CookieStore()
     return {
         "streamable": StreamableExtractor(client),
         "tiktok": TikTokExtractor(client),
@@ -25,6 +30,7 @@ def build_registry(client: httpx.AsyncClient) -> Mapping[str, Extractor]:
         "facebook": FacebookExtractor(client),
         "bilibili": BilibiliExtractor(client),
         "loom": LoomExtractor(client),
+        "reddit": RedditExtractor(client, cookie_store),
         "snapchat": SnapchatExtractor(client),
         "twitch": TwitchExtractor(client),
         "ok": OkExtractor(client),

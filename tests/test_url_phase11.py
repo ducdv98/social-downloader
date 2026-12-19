@@ -133,6 +133,36 @@ OK_CASES = [
         {"shortLink": "AbCd"},
         id="snapchat short link",
     ),
+    pytest.param(
+        "https://www.reddit.com/r/Funny/comments/abc123/some_title/",
+        "reddit",
+        {"sub": "Funny", "id": "abc123", "title": "some_title"},
+        id="reddit post with title",
+    ),
+    pytest.param(
+        "https://old.reddit.com/comments/abc123",
+        "reddit",
+        {"id": "abc123"},
+        id="reddit bare id on a subdomain",
+    ),
+    pytest.param(
+        "https://www.reddit.com/user/bob/comments/abc123",
+        "reddit",
+        {"user": "bob", "id": "abc123"},
+        id="reddit user post",
+    ),
+    pytest.param(
+        "https://www.reddit.com/r/Funny/s/ShAre1",
+        "reddit",
+        {"sub": "Funny", "shareId": "ShAre1"},
+        id="reddit share link",
+    ),
+    pytest.param(
+        "https://v.redd.it/abc123",
+        "reddit",
+        {"shortId": "abc123"},
+        id="v.redd.it alias",
+    ),
 ]
 
 

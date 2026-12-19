@@ -1368,3 +1368,19 @@ def test_a_partial_session_stops_the_server(monkeypatch: pytest.MonkeyPatch) -> 
     with pytest.raises(ValidationError, match="must be set together"):
         with TestClient(app):
             pass
+
+
+# --- COOKIE_PATH (Phase 11, item 3) ---
+
+
+def test_cookie_path_is_off_by_default_and_empty_means_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert Settings().cookie_path is None
+    monkeypatch.setenv("COOKIE_PATH", "")
+    assert Settings().cookie_path is None
+
+
+def test_cookie_path_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COOKIE_PATH", "/data/cookies.json")
+    assert str(Settings().cookie_path) == "/data/cookies.json"
