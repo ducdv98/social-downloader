@@ -85,6 +85,7 @@ from social_downloader.infra.cookies import CookieStore
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
 from social_downloader.infra.ffmpeg import FfmpegSlots
 from social_downloader.infra.http import create_http_client
+from social_downloader.infra.internal_tunnel import InternalTunnel, serve_internal
 from social_downloader.infra.key_source import (
     KEY_RELOAD_INTERVAL_SECONDS,
     load_keys,
@@ -178,6 +179,13 @@ def get_hmac_key(request: Request) -> bytes:
     return hmac_key
 
 
+def get_internal_tunnel(request: Request) -> InternalTunnel:
+    internal = getattr(request.app.state, "internal_tunnel", None)
+    if not isinstance(internal, InternalTunnel):
+        raise RuntimeError("No internal tunnel in app.state: did the lifespan run?")
+    return internal
+
+
 def get_ffmpeg_slots(request: Request) -> FfmpegSlots:
     slots = getattr(request.app.state, "ffmpeg_slots", None)
     if not isinstance(slots, FfmpegSlots):
@@ -242,6 +250,10 @@ def get_resolver(
             if request.subtitle_lang == "none"
             else request.subtitle_lang,
             duration_limit=settings.duration_limit,
+            audio_format=request.audio_format,
+            youtube_codec=request.youtube_video_codec,
+            youtube_container=request.youtube_video_container,
+            youtube_dub_lang=request.youtube_dub_lang,
         )
 
         result = await resolve(extracted, extract_options, extractors)
@@ -319,6 +331,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             else secrets.token_bytes(HMAC_KEY_MIN_BYTES)
         )
         app.state.ffmpeg_slots = FfmpegSlots(settings.max_ffmpeg_processes)
+        app.state.internal_tunnel = await stack.enter_async_context(
+            serve_internal(client)
+        )
         app.state.rate_salt = (
             settings.rate_salt.get_secret_value().encode()
             if settings.rate_salt is not None
@@ -576,6 +591,7 @@ async def tunnel(
     store: Annotated[Store, Depends(get_tunnel_store)],
     hmac_key: Annotated[bytes, Depends(get_hmac_key)],
     slots: Annotated[FfmpegSlots, Depends(get_ffmpeg_slots)],
+    internal: Annotated[InternalTunnel, Depends(get_internal_tunnel)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Response:
     query = dict(request.query_params)
@@ -592,15 +608,27 @@ async def tunnel(
             return await proxy(client, result, request.headers.get("range"))
         case "merge" | "remux" | "mute":
             return await remux(
-                client, result, slots=slots, binary=settings.ffmpeg_binary
+                client,
+                result,
+                slots=slots,
+                internal=internal,
+                binary=settings.ffmpeg_binary,
             )
         case "audio":
             return await convert_audio(
-                client, result, slots=slots, binary=settings.ffmpeg_binary
+                client,
+                result,
+                slots=slots,
+                internal=internal,
+                binary=settings.ffmpeg_binary,
             )
         case "gif":
             return await convert_gif(
-                client, result, slots=slots, binary=settings.ffmpeg_binary
+                client,
+                result,
+                slots=slots,
+                internal=internal,
+                binary=settings.ffmpeg_binary,
             )
         case _:
             assert_never(result.plan.processing)

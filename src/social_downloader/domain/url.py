@@ -14,10 +14,13 @@ FACEBOOK_ALIAS_KEYS = frozenset({"facebook", "fb"})
 FACEBOOK_SHORT_HOST = "fb.watch"
 TWITTER_ALT_HOSTS = frozenset({"x.com", "vxtwitter.com", "fixvx.com"})
 TWITTER_ALLOWED_SUBDOMAINS = frozenset({"mobile", "www", ""})
+VK_ALT_HOSTS = frozenset({"vkvideo.ru", "vk.ru"})
+VK_ALT_DOMAINS = frozenset({"vk", "vkvideo"})
 YOUTUBE_WATCH_PREFIXES = frozenset({"shorts", "live"})
 
 QUERY_WHITELIST: dict[str, str] = {
     "bilibili": "p",
+    "rutube": "p",
     "twitter": "post_id",
     "youtube": "v",
 }
@@ -189,6 +192,114 @@ SERVICES: dict[str, ServiceConfig] = {
         ),
         subdomains=frozenset({"t", "story"}),
     ),
+    "rutube": ServiceConfig(
+        patterns=_patterns(
+            "video/:id",
+            "play/embed/:id",
+            "shorts/:id",
+            "yappy/:yappyId",
+            "video/private/:id?p=:key",
+            "video/private/:id",
+        ),
+        tester=lambda pattern: (
+            (
+                "id" in pattern
+                and len(pattern["id"]) == 32
+                and len(pattern.get("key", "")) <= 32
+            )
+            or ("yappyId" in pattern and len(pattern["yappyId"]) == 32)
+        ),
+        tld="ru",
+    ),
+    "dailymotion": ServiceConfig(
+        patterns=_patterns("video/:id"),
+        tester=lambda pattern: "id" in pattern and len(pattern["id"]) <= 32,
+    ),
+    "soundcloud": ServiceConfig(
+        patterns=_patterns(":author/:song/s-:accessKey", ":author/:song", ":shortLink"),
+        tester=lambda pattern: (
+            (
+                "author" in pattern
+                and len(pattern["author"]) <= 255
+                and len(pattern.get("song", "")) <= 255
+                and "song" in pattern
+            )
+            or ("shortLink" in pattern and len(pattern["shortLink"]) <= 32)
+        ),
+        subdomains=frozenset({"on", "m"}),
+    ),
+    "vimeo": ServiceConfig(
+        patterns=_patterns(
+            ":id",
+            "video/:id",
+            ":id/:password",
+            "channels/:user/:id",
+            "groups/:groupId/videos/:id",
+        ),
+        tester=lambda pattern: (
+            "id" in pattern
+            and len(pattern["id"]) <= 11
+            and len(pattern.get("password", "")) < 16
+        ),
+        subdomains=frozenset({"player"}),
+    ),
+    "vk": ServiceConfig(
+        # Deviation from cobalt (ADR 0041): the order. `video-1_2_key` also fits
+        # `video:ownerId_:videoId` (owner "-1_2") and `videos-1_2` fits it too
+        # (owner "s-1"), so in cobalt's order the key patterns never matched and the
+        # "duplicate id" links were read as videos with a nonsense owner.
+        patterns=_patterns(
+            "clips:duplicateId",
+            "videos:duplicateId",
+            "search/video",
+            "video:ownerId_:videoId_:accessKey",
+            "clip:ownerId_:videoId_:accessKey",
+            "video:ownerId_:videoId",
+            "clip:ownerId_:videoId",
+        ),
+        tester=lambda pattern: (
+            "ownerId" in pattern
+            and len(pattern["ownerId"]) <= 10
+            and len(pattern.get("videoId", "")) <= 10
+            and len(pattern.get("accessKey", "")) <= 18
+        ),
+        subdomains=frozenset({"m"}),
+    ),
+    "bsky": ServiceConfig(
+        patterns=_patterns("profile/:user/post/:post"),
+        tester=lambda pattern: (
+            "user" in pattern
+            and len(pattern["user"]) <= 128
+            and len(pattern.get("post", "")) <= 128
+        ),
+        tld="app",
+    ),
+    "instagram": ServiceConfig(
+        patterns=_patterns(
+            "p/:postId",
+            "tv/:postId",
+            "reel/:postId",
+            "reels/:postId",
+            "stories/:username/:storyId",
+            # share links and username links have the same shape, so the share
+            # patterns are tested first (cobalt's comment applies here too)
+            "share/:shareId",
+            "share/p/:shareId",
+            "share/reel/:shareId",
+            ":username/p/:postId",
+            ":username/reel/:postId",
+        ),
+        tester=lambda pattern: (
+            ("postId" in pattern and len(pattern["postId"]) <= 48)
+            or ("shareId" in pattern and len(pattern["shareId"]) <= 16)
+            or (
+                "username" in pattern
+                and len(pattern["username"]) <= 30
+                and len(pattern.get("storyId", "")) <= 24
+                and "storyId" in pattern
+            )
+        ),
+    ),
     "twitch": ServiceConfig(
         patterns=_patterns(":channel/clip/:clip"),
         tester=lambda pattern: (
@@ -271,6 +382,15 @@ def _facebook_video_url(video_id: str) -> str:
     return percent_encode_path(f"https://web.facebook.com/user/videos/{video_id}")
 
 
+def _vk_z_link(query: str) -> str | None:
+    """The real link a VK page keeps in `?z=video-1_2/pl_...` (the playlist is cut)."""
+    values = [value for key, value in parse_qsl(query) if key == "z"]
+    if not values or not values[0]:
+        return None
+    target = values[0].split("/")[0]
+    return f"https://vk.com/{target}" if target else None
+
+
 def _service_key(hostname: str | None) -> str:
     if not hostname:
         return ""
@@ -314,6 +434,30 @@ def alias_url(url: str) -> str:
 
     if extracted_url.domain == "loom" and len(segments[-1]) > 32:
         return urlunsplit(parts._replace(path=f"/share/{segments[-1][-32:]}"))
+
+    if extracted_url.domain in VK_ALT_DOMAINS and (
+        host in VK_ALT_HOSTS
+        or (subdomain in {"www", "m"} and base_domain in VK_ALT_HOSTS)
+    ):
+        z_link = _vk_z_link(parts.query)
+        if z_link:
+            return z_link
+        return urlunsplit(parts._replace(netloc="vk.com"))
+
+    if extracted_url.domain == "vk" and extracted_url.suffix == "com":
+        z_link = _vk_z_link(parts.query)
+        if z_link:
+            return z_link
+
+    if (
+        extracted_url.domain == "ddinstagram"
+        and extracted_url.suffix == "com"
+        and subdomain in {"", "d", "g"}
+    ):
+        return urlunsplit(parts._replace(netloc="instagram.com"))
+
+    if host == "dai.ly" and len(segments) == 2 and segments[1]:
+        return f"https://dailymotion.com/video/{segments[1]}"
 
     if host == "v.redd.it" and len(segments) == 2 and segments[1]:
         return f"https://www.reddit.com/video/{segments[1]}"

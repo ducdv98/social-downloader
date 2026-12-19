@@ -3,7 +3,11 @@ from typing import Final
 
 from social_downloader.domain.options import AudioBitrate, OutputAudioFormat
 
-PROTOCOL_WHITELIST: Final = "http,https,tcp,tls"
+# `crypto` reads AES-128 encrypted HLS segments and `data` reads inline keys. Every
+# input is our own http://127.0.0.1 URL, so `file` and friends stay off (ADR 0040).
+PROTOCOL_WHITELIST: Final = "http,https,tcp,tls,crypto,data"
+# cobalt `hlsExceptions`: HLS audio that must be re-encoded to fit the container.
+HLS_EXCEPTIONS: Final = frozenset({"dailymotion", "vimeo", "rutube", "bsky", "youtube"})
 MOVFLAGS: Final = "frag_keyframe+empty_moov"
 MUXERS: Final[Mapping[str, str]] = {"mp4": "mp4", "webm": "webm", "mkv": "matroska"}
 
@@ -26,31 +30,26 @@ GIF_FILTER: Final = (
 )
 
 
-def header_block(headers: Mapping[str, str]) -> str | None:
-    parts: list[str] = []
-    for key, value in headers.items():
-        if any(c in key or c in value for c in "\r\n"):
-            return None
-        parts.append(f"{key}: {value}\r\n")
-    return "".join(parts)
+def _input(url: str) -> list[str]:
+    """One input group. The option applies only to the next -i (ADR 0014)."""
+    return ["-protocol_whitelist", PROTOCOL_WHITELIST, "-i", url]
 
 
-def _input(url: str, block: str) -> list[str]:
-    """One input group. These options apply only to the next -i (ADR 0014)."""
-    group = ["-protocol_whitelist", PROTOCOL_WHITELIST]
-    if block:
-        group += ["-headers", block]
-    group += ["-i", url]
-    return group
+def _hls_audio(service: str, container: str) -> list[str]:
+    """cobalt: HLS audio of an exception service is re-encoded, not copied."""
+    if container == "webm" and service == "youtube":
+        return ["-c:a", "libopus"]
+    return ["-c:a", "aac", "-bsf:a", "aac_adtstoasc"]
 
 
 def remux_args(
     urls: Sequence[str],
     *,
     container: str,
-    headers: Mapping[str, str],
     subtitles_url: str | None,
     mute: bool = False,
+    is_hls: bool = False,
+    service: str = "",
 ) -> list[str] | None:
     if len(urls) > 2 or len(urls) < 1:
         return None
@@ -61,9 +60,6 @@ def remux_args(
     muxer = MUXERS.get(container)
     if muxer is None:
         return None
-    block = header_block(headers)
-    if block is None:
-        return None
 
     # Inputs: the media first, then the subtitles as the last input.
     inputs = list(urls)
@@ -72,7 +68,7 @@ def remux_args(
 
     args: list[str] = []
     for url in inputs:
-        args.extend(_input(url, block))
+        args.extend(_input(url))
 
     # Choices: the subtitles are input number len(urls), right after the media.
     if subtitles_url is not None:
@@ -88,6 +84,8 @@ def remux_args(
     args += ["-c:v", "copy"]
     if mute:
         args += ["-an"]
+    elif is_hls and service in HLS_EXCEPTIONS:
+        args += _hls_audio(service, container)
     else:
         args += ["-c:a", "copy"]
 
@@ -105,13 +103,8 @@ def audio_args(
     fmt: OutputAudioFormat,
     bitrate: AudioBitrate,
     copy: bool,
-    headers: Mapping[str, str],
-) -> list[str] | None:
-    block = header_block(headers)
-    if block is None:
-        return None
-
-    args = _input(url, block) + ["-vn"]
+) -> list[str]:
+    args = _input(url) + ["-vn"]
     if copy:
         args += ["-c:a", "copy"]
     else:
@@ -127,12 +120,8 @@ def audio_args(
     return args
 
 
-def gif_args(url: str, *, headers: Mapping[str, str]) -> list[str] | None:
-    block = header_block(headers)
-    if block is None:
-        return None
-
-    args = _input(url, block)
+def gif_args(url: str) -> list[str]:
+    args = _input(url)
     args += ["-vf", GIF_FILTER]
     args += ["-loop", "0"]
     args += ["-f", "gif", "pipe:1"]

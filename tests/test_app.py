@@ -47,6 +47,7 @@ from social_downloader.domain.extractor import (
     ExtractResult,
     MediaItem,
 )
+from social_downloader.domain.options import AudioFormat
 from social_downloader.domain.ratelimit import Hit, RateLimitStore, rate_key
 from social_downloader.domain.store import Store
 from social_downloader.domain.tunnel import TunnelRecord
@@ -822,6 +823,9 @@ class SpyExtractor:
         return ExtractError(ErrorCode.FETCH_EMPTY)
 
 
+# The request's own default (api/schemas.py), copied into ExtractOptions.
+AUDIO_FORMAT: AudioFormat = "mp3"
+
 # (request fields besides url, expected ExtractOptions)
 EXTRACT_OPTIONS_CASES = [
     pytest.param(
@@ -831,6 +835,7 @@ EXTRACT_OPTIONS_CASES = [
             is_audio_only=False,
             full_audio=False,
             allow_h265=False,
+            audio_format=AUDIO_FORMAT,
             subtitle_lang=None,
         ),
         id="defaults",
@@ -842,6 +847,7 @@ EXTRACT_OPTIONS_CASES = [
             is_audio_only=False,
             full_audio=False,
             allow_h265=True,
+            audio_format=AUDIO_FORMAT,
             subtitle_lang=None,
         ),
         id="allowH265",
@@ -853,6 +859,7 @@ EXTRACT_OPTIONS_CASES = [
             is_audio_only=True,
             full_audio=True,
             allow_h265=False,
+            audio_format=AUDIO_FORMAT,
             subtitle_lang=None,
         ),
         id="audio, full audio, quality",
@@ -864,6 +871,7 @@ EXTRACT_OPTIONS_CASES = [
             is_audio_only=False,
             full_audio=False,
             allow_h265=True,
+            audio_format=AUDIO_FORMAT,
             subtitle_lang=None,
         ),
         id="mute is not audio-only",
@@ -877,6 +885,7 @@ EXTRACT_OPTIONS_CASES = [
             is_audio_only=False,
             full_audio=False,
             allow_h265=False,
+            audio_format=AUDIO_FORMAT,
             subtitle_lang="en",
         ),
         id="subtitleLang passed on unchanged",
@@ -888,6 +897,7 @@ EXTRACT_OPTIONS_CASES = [
             is_audio_only=False,
             full_audio=False,
             allow_h265=False,
+            audio_format=AUDIO_FORMAT,
             subtitle_lang="en-US",
         ),
         id="subtitleLang region kept",
@@ -899,6 +909,7 @@ EXTRACT_OPTIONS_CASES = [
             is_audio_only=False,
             full_audio=False,
             allow_h265=False,
+            audio_format=AUDIO_FORMAT,
             subtitle_lang=None,
         ),
         id="subtitleLang 'none' becomes None",
@@ -910,6 +921,7 @@ EXTRACT_OPTIONS_CASES = [
             is_audio_only=False,
             full_audio=False,
             allow_h265=False,
+            audio_format=AUDIO_FORMAT,
             subtitle_lang="None",
         ),
         id="the 'none' check is case-sensitive, like cobalt's !==",

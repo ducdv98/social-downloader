@@ -14,6 +14,13 @@ class ErrorCode(StrEnum):
     CONTENT_POST_AGE = "content.post.age"
     CONTENT_TOO_LONG = "content.too_long"
     CONTENT_VIDEO_LIVE = "content.video.live"
+    CONTENT_VIDEO_REGION = "content.video.region"
+    CONTENT_VIDEO_UNAVAILABLE = "content.video.unavailable"
+    CONTENT_VIDEO_PRIVATE = "content.video.private"
+    CONTENT_VIDEO_AGE = "content.video.age"
+    CONTENT_REGION = "content.region"
+    CONTENT_PAID = "content.paid"
+    CONTENT_POST_PRIVATE = "content.post.private"
     AUDIO_NOT_SUPPORTED = "service.audio_not_supported"
 
 

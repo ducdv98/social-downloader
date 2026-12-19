@@ -1,8 +1,9 @@
-"""header_block and remux_args: pure, so no ffmpeg is needed here.
+"""remux_args, audio_args and gif_args: pure, so no ffmpeg is needed here.
 
 cobalt: stream/ffmpeg.js lines 99-153 (`remux`, which also serves `mute`). The
-deviations are in ADR 0014: per-input `-headers` and `-protocol_whitelist`,
-`-map 0:a:0?`, no `faststart`, and only three containers.
+deviations are in ADR 0014 and 0040: a `-protocol_whitelist` per input and no
+`-headers` (the internal tunnel adds the headers), `-map 0:a:0?`, no `faststart`,
+and only three containers.
 
 audio_args: cobalt's `convertAudio` (stream/ffmpeg.js lines 155-190). The deviations
 are in ADR 0016: an explicit encoder for every format, and the m4a movflags that
@@ -27,7 +28,6 @@ from social_downloader.infra.ffmpeg_args import (
     PROTOCOL_WHITELIST,
     audio_args,
     gif_args,
-    header_block,
     remux_args,
 )
 
@@ -35,14 +35,11 @@ VIDEO = "https://cdn.example/v.mp4"
 AUDIO = "https://cdn.example/a.m4a"
 SUBS = "https://cdn.example/s.vtt"
 
-HEADERS = {"user-agent": "UA", "cookie": "c=1"}
-BLOCK = "user-agent: UA\r\ncookie: c=1\r\n"
-
 # One input group, as ffmpeg needs it: the input options come before their -i.
-WL = ["-protocol_whitelist", "http,https,tcp,tls"]
-IN_VIDEO = [*WL, "-headers", BLOCK, "-i", VIDEO]
-IN_AUDIO = [*WL, "-headers", BLOCK, "-i", AUDIO]
-IN_SUBS = [*WL, "-headers", BLOCK, "-i", SUBS]
+WL = ["-protocol_whitelist", "http,https,tcp,tls,crypto,data"]
+IN_VIDEO = [*WL, "-i", VIDEO]
+IN_AUDIO = [*WL, "-i", AUDIO]
+IN_SUBS = [*WL, "-i", SUBS]
 
 COPY = ["-c:v", "copy", "-c:a", "copy"]
 FRAG = ["-movflags", "frag_keyframe+empty_moov"]
@@ -52,8 +49,8 @@ FRAG = ["-movflags", "frag_keyframe+empty_moov"]
 
 
 def test_protocol_whitelist_has_no_local_protocols() -> None:
-    # `file`, `pipe`, `concat`, `subfile`... would let an upstream URL read local data.
-    assert PROTOCOL_WHITELIST == "http,https,tcp,tls"
+    # `file`, `pipe`, `concat`, `subfile`... would let a playlist read local data.
+    assert PROTOCOL_WHITELIST == "http,https,tcp,tls,crypto,data"
 
 
 def test_movflags_have_no_faststart() -> None:
@@ -65,57 +62,13 @@ def test_muxers() -> None:
     assert dict(MUXERS) == {"mp4": "mp4", "webm": "webm", "mkv": "matroska"}
 
 
-# --- header_block ---------------------------------------------------------------------
-
-# (headers, expected block)
-HEADER_BLOCK_CASES = [
-    pytest.param({}, "", id="no headers -> empty block"),
-    pytest.param({"cookie": "c=1"}, "cookie: c=1\r\n", id="one header"),
-    pytest.param(HEADERS, BLOCK, id="two headers keep their order"),
-    pytest.param(
-        {"referer": "https://www.tiktok.com/"},
-        "referer: https://www.tiktok.com/\r\n",
-        id="colons and slashes in a value are fine",
-    ),
-    pytest.param(
-        {"cookie": "a=1; b=2"},
-        "cookie: a=1; b=2\r\n",
-        id="spaces and semicolons in a value are fine",
-    ),
-    pytest.param({"x-empty": ""}, "x-empty: \r\n", id="empty value"),
-    # A line break would end the header early and start a new one that the
-    # upstream answer chose (header injection).
-    pytest.param({"cookie": "c=1\r\nX-Evil: 1"}, None, id="CRLF in a value"),
-    pytest.param({"cookie": "c=1\nX-Evil: 1"}, None, id="LF alone in a value"),
-    pytest.param({"cookie": "c=1\rX-Evil: 1"}, None, id="CR alone in a value"),
-    pytest.param({"x\r\nevil": "1"}, None, id="CRLF in a name"),
-    pytest.param({"x\nevil": "1"}, None, id="LF alone in a name"),
-    pytest.param(
-        {"user-agent": "UA", "cookie": "c=1\r\nX-Evil: 1"},
-        None,
-        id="a bad header that is not the first one",
-    ),
-    pytest.param(
-        {"user-agent": "UA", "cookie": "c=1", "x\nevil": "1"},
-        None,
-        id="a bad name that is the last one",
-    ),
-]
-
-
-@pytest.mark.parametrize(("headers", "expected"), HEADER_BLOCK_CASES)
-def test_header_block(headers: Mapping[str, str], expected: str | None) -> None:
-    assert header_block(headers) == expected
-
-
 # --- remux_args: the arguments --------------------------------------------------------
 
-# (urls, container, headers, subtitles_url, expected args)
+# (urls, container, subtitles_url, expected args)
 REMUX_CASES = [
     pytest.param(
         [VIDEO],
         "mp4",
-        HEADERS,
         None,
         [
             *IN_VIDEO,
@@ -128,7 +81,6 @@ REMUX_CASES = [
     pytest.param(
         [VIDEO, AUDIO],
         "mp4",
-        HEADERS,
         None,
         [
             *IN_VIDEO, *IN_AUDIO,
@@ -141,7 +93,6 @@ REMUX_CASES = [
     pytest.param(
         [VIDEO],
         "mp4",
-        HEADERS,
         SUBS,
         [
             *IN_VIDEO, *IN_SUBS,
@@ -155,7 +106,6 @@ REMUX_CASES = [
     pytest.param(
         [VIDEO, AUDIO],
         "mp4",
-        HEADERS,
         SUBS,
         [
             *IN_VIDEO, *IN_AUDIO, *IN_SUBS,
@@ -169,7 +119,6 @@ REMUX_CASES = [
     pytest.param(
         [VIDEO],
         "webm",
-        HEADERS,
         None,
         [
             *IN_VIDEO,
@@ -182,7 +131,6 @@ REMUX_CASES = [
     pytest.param(
         [VIDEO],
         "webm",
-        HEADERS,
         SUBS,
         [
             *IN_VIDEO, *IN_SUBS,
@@ -196,7 +144,6 @@ REMUX_CASES = [
     pytest.param(
         [VIDEO, AUDIO],
         "mkv",
-        HEADERS,
         None,
         [
             *IN_VIDEO, *IN_AUDIO,
@@ -209,7 +156,6 @@ REMUX_CASES = [
     pytest.param(
         [VIDEO],
         "mkv",
-        HEADERS,
         SUBS,
         [
             *IN_VIDEO, *IN_SUBS,
@@ -220,56 +166,34 @@ REMUX_CASES = [
         ],
         id="mkv with subtitles: webvtt",
     ),
-    pytest.param(
-        [VIDEO, AUDIO],
-        "mp4",
-        {},
-        SUBS,
-        [
-            *WL, "-i", VIDEO,
-            *WL, "-i", AUDIO,
-            *WL, "-i", SUBS,
-            "-map", "2:s", "-c:s", "mov_text",
-            "-map", "0:v", "-map", "1:a",
-            *COPY, *FRAG,
-            "-f", "mp4", "pipe:1",
-        ],
-        id="no headers: no -headers pair, the whitelist stays",
-    ),
 ]  # fmt: skip
 
 
 @pytest.mark.parametrize(
-    ("urls", "container", "headers", "subtitles_url", "expected"), REMUX_CASES
+    ("urls", "container", "subtitles_url", "expected"), REMUX_CASES
 )
 def test_remux_args(
     urls: list[str],
     container: str,
-    headers: Mapping[str, str],
     subtitles_url: str | None,
     expected: list[str],
 ) -> None:
-    args = remux_args(
-        urls, container=container, headers=headers, subtitles_url=subtitles_url
-    )
+    args = remux_args(urls, container=container, subtitles_url=subtitles_url)
     assert args == expected
 
 
 @pytest.mark.parametrize(
-    ("urls", "container", "headers", "subtitles_url", "expected"), REMUX_CASES
+    ("urls", "container", "subtitles_url", "expected"), REMUX_CASES
 )
 def test_every_input_has_its_own_whitelist(
     urls: list[str],
     container: str,
-    headers: Mapping[str, str],
     subtitles_url: str | None,
     expected: list[str],
 ) -> None:
     # Input options apply only to the next -i, so one whitelist per -i, and it
     # must come before that -i.
-    args = remux_args(
-        urls, container=container, headers=headers, subtitles_url=subtitles_url
-    )
+    args = remux_args(urls, container=container, subtitles_url=subtitles_url)
     assert args is not None
     assert args.count("-protocol_whitelist") == args.count("-i")
     positions = [i for i, arg in enumerate(args) if arg == "-i"]
@@ -279,63 +203,45 @@ def test_every_input_has_its_own_whitelist(
 
 def test_remux_args_accepts_a_tuple() -> None:
     # TunnelPlan.urls is a tuple; the parameter is a Sequence.
-    assert remux_args(
-        (VIDEO,), container="mp4", headers=HEADERS, subtitles_url=None
-    ) == remux_args([VIDEO], container="mp4", headers=HEADERS, subtitles_url=None)
+    assert remux_args((VIDEO,), container="mp4", subtitles_url=None) == remux_args(
+        [VIDEO], container="mp4", subtitles_url=None
+    )
 
 
 def test_remux_args_returns_a_new_list_each_time() -> None:
-    first = remux_args([VIDEO], container="mp4", headers=HEADERS, subtitles_url=None)
+    first = remux_args([VIDEO], container="mp4", subtitles_url=None)
     assert first is not None
     first.append("garbage")
-    second = remux_args([VIDEO], container="mp4", headers=HEADERS, subtitles_url=None)
+    second = remux_args([VIDEO], container="mp4", subtitles_url=None)
     assert second is not None
     assert "garbage" not in second
 
 
 # --- remux_args: refused inputs give None ---------------------------------------------
 
-# (urls, container, headers, subtitles_url)
+# (urls, container, subtitles_url)
 REFUSED_CASES = [
-    pytest.param([], "mp4", HEADERS, None, id="no urls"),
-    pytest.param([VIDEO, AUDIO, VIDEO], "mp4", HEADERS, None, id="three urls"),
-    pytest.param([VIDEO], "mov", HEADERS, None, id="unknown container"),
-    pytest.param([VIDEO], "gif", HEADERS, None, id="gif is not a remux container"),
-    pytest.param([VIDEO], "", HEADERS, None, id="empty container"),
-    pytest.param([VIDEO], "MP4", HEADERS, None, id="container is case-sensitive"),
-    pytest.param(
-        [VIDEO], "matroska", HEADERS, None, id="muxer name is not a container"
-    ),
-    pytest.param(
-        [VIDEO], "mp4", {"cookie": "c=1\r\nX-Evil: 1"}, None, id="CRLF in a header"
-    ),
-    pytest.param(
-        [VIDEO, AUDIO], "mp4", {"x\nevil": "1"}, SUBS, id="LF in a header name"
-    ),
+    pytest.param([], "mp4", None, id="no urls"),
+    pytest.param([VIDEO, AUDIO, VIDEO], "mp4", None, id="three urls"),
+    pytest.param([VIDEO], "mov", None, id="unknown container"),
+    pytest.param([VIDEO], "gif", None, id="gif is not a remux container"),
+    pytest.param([VIDEO], "", None, id="empty container"),
+    pytest.param([VIDEO], "MP4", None, id="container is case-sensitive"),
+    pytest.param([VIDEO], "matroska", None, id="muxer name is not a container"),
 ]
 
 
-@pytest.mark.parametrize(
-    ("urls", "container", "headers", "subtitles_url"), REFUSED_CASES
-)
+@pytest.mark.parametrize(("urls", "container", "subtitles_url"), REFUSED_CASES)
 def test_remux_args_refuses(
-    urls: list[str],
-    container: str,
-    headers: Mapping[str, str],
-    subtitles_url: str | None,
+    urls: list[str], container: str, subtitles_url: str | None
 ) -> None:
-    assert (
-        remux_args(
-            urls, container=container, headers=headers, subtitles_url=subtitles_url
-        )
-        is None
-    )
+    assert remux_args(urls, container=container, subtitles_url=subtitles_url) is None
 
 
 def test_remux_args_options_are_keyword_only() -> None:
     call: Any = remux_args
     with pytest.raises(TypeError):
-        call([VIDEO], "mp4", HEADERS, None)
+        call([VIDEO], "mp4", None)
 
 
 # --- remux_args: mute (Phase 6, item 3a) ----------------------------------------------
@@ -404,7 +310,6 @@ def test_mute_args(
     args = remux_args(
         [VIDEO],
         container=container,
-        headers=HEADERS,
         subtitles_url=subtitles_url,
         mute=True,
     )
@@ -419,7 +324,6 @@ def test_mute_never_copies_audio(
     args = remux_args(
         [VIDEO],
         container=container,
-        headers=HEADERS,
         subtitles_url=subtitles_url,
         mute=True,
     )
@@ -432,61 +336,45 @@ def test_mute_never_copies_audio(
 def test_mute_false_is_the_same_as_leaving_it_out() -> None:
     # The default keeps every merge and remux caller unchanged.
     assert remux_args(
-        [VIDEO], container="mp4", headers=HEADERS, subtitles_url=None, mute=False
-    ) == remux_args([VIDEO], container="mp4", headers=HEADERS, subtitles_url=None)
+        [VIDEO], container="mp4", subtitles_url=None, mute=False
+    ) == remux_args([VIDEO], container="mp4", subtitles_url=None)
 
 
 @pytest.mark.parametrize(
-    ("urls", "container", "headers", "subtitles_url", "expected"), REMUX_CASES
+    ("urls", "container", "subtitles_url", "expected"), REMUX_CASES
 )
 def test_no_remux_case_drops_the_audio(
     urls: list[str],
     container: str,
-    headers: Mapping[str, str],
     subtitles_url: str | None,
     expected: list[str],
 ) -> None:
-    args = remux_args(
-        urls, container=container, headers=headers, subtitles_url=subtitles_url
-    )
+    args = remux_args(urls, container=container, subtitles_url=subtitles_url)
     assert args is not None
     assert "-an" not in args
 
 
-# (urls, container, headers)
+# (urls, container)
 MUTE_REFUSED_CASES = [
     pytest.param(
         [VIDEO, AUDIO],
         "mp4",
-        HEADERS,
         id="two urls: the audio input would be downloaded for nothing",
     ),
-    pytest.param([], "mp4", HEADERS, id="no urls"),
-    pytest.param([VIDEO], "mov", HEADERS, id="unknown container"),
-    pytest.param([VIDEO], "mp4", {"cookie": "c=1\r\nX-Evil: 1"}, id="CRLF in a header"),
+    pytest.param([], "mp4", id="no urls"),
+    pytest.param([VIDEO], "mov", id="unknown container"),
 ]
 
 
-@pytest.mark.parametrize(("urls", "container", "headers"), MUTE_REFUSED_CASES)
-def test_mute_refuses(
-    urls: list[str], container: str, headers: Mapping[str, str]
-) -> None:
-    assert (
-        remux_args(
-            urls,
-            container=container,
-            headers=headers,
-            subtitles_url=None,
-            mute=True,
-        )
-        is None
-    )
+@pytest.mark.parametrize(("urls", "container"), MUTE_REFUSED_CASES)
+def test_mute_refuses(urls: list[str], container: str) -> None:
+    assert remux_args(urls, container=container, subtitles_url=None, mute=True) is None
 
 
 def test_mute_is_keyword_only() -> None:
     call: Any = remux_args
     with pytest.raises(TypeError):
-        call([VIDEO], "mp4", HEADERS, None, True)
+        call([VIDEO], "mp4", None, True)
 
 
 # --- audio: the format tables (Phase 6, item 3b, ADR 0016) ----------------------------
@@ -605,7 +493,7 @@ AUDIO_CASES = [
 def test_audio_args(
     fmt: OutputAudioFormat, bitrate: AudioBitrate, copy: bool, expected: list[str]
 ) -> None:
-    args = audio_args(VIDEO, fmt=fmt, bitrate=bitrate, copy=copy, headers=HEADERS)
+    args = audio_args(VIDEO, fmt=fmt, bitrate=bitrate, copy=copy)
     assert args == expected
 
 
@@ -613,7 +501,7 @@ def test_audio_args(
 def test_audio_args_never_keep_video_or_map_streams(
     fmt: OutputAudioFormat, bitrate: AudioBitrate, copy: bool, expected: list[str]
 ) -> None:
-    args = audio_args(VIDEO, fmt=fmt, bitrate=bitrate, copy=copy, headers=HEADERS)
+    args = audio_args(VIDEO, fmt=fmt, bitrate=bitrate, copy=copy)
     assert args is not None
     assert args.count("-vn") == 1
     assert "-c:v" not in args
@@ -627,7 +515,7 @@ def test_audio_args_never_keep_video_or_map_streams(
 def test_reencode_uses_the_named_encoder_and_bitrate(
     fmt: OutputAudioFormat, bitrate: AudioBitrate
 ) -> None:
-    args = audio_args(VIDEO, fmt=fmt, bitrate=bitrate, copy=False, headers=HEADERS)
+    args = audio_args(VIDEO, fmt=fmt, bitrate=bitrate, copy=False)
     assert args is not None
     assert args[args.index("-c:a") + 1] == AUDIO_ENCODERS[fmt]
     assert args[args.index("-b:a") + 1] == f"{bitrate}k"
@@ -641,38 +529,23 @@ def test_reencode_uses_the_named_encoder_and_bitrate(
 def test_m4a_always_gets_the_movflags(copy: bool) -> None:
     # cobalt checks `'mp4a'`, a format no plan has, so its m4a to a pipe fails with
     # "muxer does not support non seekable output" (ADR 0016).
-    args = audio_args(VIDEO, fmt="m4a", bitrate="128", copy=copy, headers=HEADERS)
+    args = audio_args(VIDEO, fmt="m4a", bitrate="128", copy=copy)
     assert args is not None
     assert args[args.index("-movflags") + 1] == MOVFLAGS
     assert args.index("-movflags") < args.index("-f")  # an output option: before it
 
 
-def test_audio_args_without_headers() -> None:
-    args = audio_args(VIDEO, fmt="mp3", bitrate="128", copy=False, headers={})
-    assert args is not None
-    assert args[:5] == [*WL, "-i", VIDEO, "-vn"]
+def test_audio_args_start_with_the_input() -> None:
+    args = audio_args(VIDEO, fmt="mp3", bitrate="128", copy=False)
+    assert args[:5] == [*WL, "-i", VIDEO, "-vn"][:5]
     assert "-headers" not in args
 
 
-def test_audio_args_refuse_a_bad_header() -> None:
-    # The same header-injection guard as remux_args.
-    assert (
-        audio_args(
-            VIDEO,
-            fmt="mp3",
-            bitrate="128",
-            copy=False,
-            headers={"cookie": "c=1\r\nX-Evil: 1"},
-        )
-        is None
-    )
-
-
 def test_audio_args_returns_a_new_list_each_time() -> None:
-    first = audio_args(VIDEO, fmt="mp3", bitrate="128", copy=False, headers=HEADERS)
+    first = audio_args(VIDEO, fmt="mp3", bitrate="128", copy=False)
     assert first is not None
     first.append("garbage")
-    second = audio_args(VIDEO, fmt="mp3", bitrate="128", copy=False, headers=HEADERS)
+    second = audio_args(VIDEO, fmt="mp3", bitrate="128", copy=False)
     assert second is not None
     assert "garbage" not in second
 
@@ -680,7 +553,7 @@ def test_audio_args_returns_a_new_list_each_time() -> None:
 def test_audio_args_options_are_keyword_only() -> None:
     call: Any = audio_args
     with pytest.raises(TypeError):
-        call(VIDEO, "mp3", "128", False, HEADERS)
+        call(VIDEO, "mp3", "128", False)
 
 
 # --- gif_args (Phase 6, item 4) -------------------------------------------------------
@@ -694,7 +567,7 @@ def test_gif_filter_is_cobalts() -> None:
 
 
 def test_gif_args() -> None:
-    assert gif_args(VIDEO, headers=HEADERS) == [
+    assert gif_args(VIDEO) == [
         *IN_VIDEO,
         "-vf", GIF_FILTER,
         "-loop", "0",
@@ -704,7 +577,7 @@ def test_gif_args() -> None:
 
 def test_gif_args_have_no_codec_map_or_movflags() -> None:
     # The gif muxer picks the gif encoder, and a gif has no audio to drop or map.
-    args = gif_args(VIDEO, headers=HEADERS)
+    args = gif_args(VIDEO)
     assert args is not None
     for option in ("-c:v", "-c:a", "-map", "-an", "-vn", "-movflags"):
         assert option not in args
@@ -713,43 +586,84 @@ def test_gif_args_have_no_codec_map_or_movflags() -> None:
 
 def test_gif_args_output_options_come_after_the_input() -> None:
     # An option after pipe:1 would be ignored; one before -i would apply to the input.
-    args = gif_args(VIDEO, headers=HEADERS)
+    args = gif_args(VIDEO)
     assert args is not None
     assert args.index("-i") < args.index("-vf") < args.index("-f")
     assert args.index("-loop") < args.index("-f")
     assert args[-1] == "pipe:1"
 
 
-def test_gif_args_without_headers() -> None:
-    args = gif_args(VIDEO, headers={})
-    assert args is not None
-    assert args[:4] == [*WL, "-i", VIDEO]
+def test_gif_args_start_with_the_input() -> None:
+    args = gif_args(VIDEO)
+    assert args[:3] == [*WL, "-i", VIDEO][:3]
     assert "-headers" not in args
 
 
-@pytest.mark.parametrize(
-    "headers",
-    [
-        pytest.param({"cookie": "c=1\r\nX-Evil: 1"}, id="CRLF in a value"),
-        pytest.param({"cookie": "c=1\nX-Evil: 1"}, id="LF in a value"),
-        pytest.param({"x\rcookie": "c=1"}, id="CR in a name"),
-    ],
-)
-def test_gif_args_refuse_a_bad_header(headers: dict[str, str]) -> None:
-    # The same header-injection guard as remux_args and audio_args.
-    assert gif_args(VIDEO, headers=headers) is None
-
-
 def test_gif_args_returns_a_new_list_each_time() -> None:
-    first = gif_args(VIDEO, headers=HEADERS)
+    first = gif_args(VIDEO)
     assert first is not None
     first.append("garbage")
-    second = gif_args(VIDEO, headers=HEADERS)
+    second = gif_args(VIDEO)
     assert second is not None
     assert "garbage" not in second
 
 
-def test_gif_args_headers_are_keyword_only() -> None:
-    call: Any = gif_args
-    with pytest.raises(TypeError):
-        call(VIDEO, HEADERS)
+# --- HLS inputs (ADR 0040) ---
+
+HLS_AUDIO = ["-c:a", "aac", "-bsf:a", "aac_adtstoasc"]
+
+
+def test_an_hls_exception_service_re_encodes_its_audio() -> None:
+    # cobalt stream/ffmpeg.js: aac plus the adts-to-asc filter, or libopus for webm.
+    args = remux_args(
+        [VIDEO], container="mp4", subtitles_url=None, is_hls=True, service="rutube"
+    )
+    assert args is not None
+    assert args[args.index("-c:a") : args.index("-c:a") + 4] == HLS_AUDIO
+    assert args.count("-c:a") == 1  # one choice, not a copy followed by an override
+
+
+def test_youtube_hls_webm_uses_opus() -> None:
+    args = remux_args(
+        [VIDEO], container="webm", subtitles_url=None, is_hls=True, service="youtube"
+    )
+    assert args is not None
+    assert args[args.index("-c:a") + 1] == "libopus"
+    assert "-bsf:a" not in args
+
+
+def test_an_hls_service_outside_the_list_copies_its_audio() -> None:
+    args = remux_args(
+        [VIDEO], container="mp4", subtitles_url=None, is_hls=True, service="twitter"
+    )
+    assert args is not None
+    assert args[args.index("-c:a") + 1] == "copy"
+
+
+def test_a_non_hls_input_of_an_exception_service_copies_its_audio() -> None:
+    args = remux_args(
+        [VIDEO], container="mp4", subtitles_url=None, is_hls=False, service="vimeo"
+    )
+    assert args is not None
+    assert args[args.index("-c:a") + 1] == "copy"
+
+
+def test_mute_keeps_no_audio_even_for_hls() -> None:
+    args = remux_args(
+        [VIDEO],
+        container="mp4",
+        subtitles_url=None,
+        mute=True,
+        is_hls=True,
+        service="rutube",
+    )
+    assert args is not None
+    assert "-an" in args
+    assert "-c:a" not in args
+
+
+def test_the_whitelist_allows_encrypted_segments_but_no_local_files() -> None:
+    allowed = PROTOCOL_WHITELIST.split(",")
+    assert "crypto" in allowed
+    for local in ("file", "pipe", "concat", "subfile", "ftp"):
+        assert local not in allowed

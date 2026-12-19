@@ -5,7 +5,13 @@ from typing import Literal, Protocol
 from social_downloader.domain.duration import DEFAULT_DURATION_LIMIT_SECONDS
 from social_downloader.domain.errors import ExtractError
 from social_downloader.domain.filename import FilenameAttributes
-from social_downloader.domain.options import OutputAudioFormat, VideoQuality
+from social_downloader.domain.options import (
+    AudioFormat,
+    OutputAudioFormat,
+    VideoQuality,
+    YoutubeVideoCodec,
+    YoutubeVideoContainer,
+)
 
 
 @dataclass(frozen=True)
@@ -16,6 +22,10 @@ class ExtractOptions:
     allow_h265: bool
     subtitle_lang: str | None
     duration_limit: int = DEFAULT_DURATION_LIMIT_SECONDS
+    audio_format: AudioFormat = "best"
+    youtube_codec: YoutubeVideoCodec = "h264"
+    youtube_container: YoutubeVideoContainer = "auto"
+    youtube_dub_lang: str | None = None
 
 
 @dataclass(frozen=True)
@@ -25,6 +35,10 @@ class FileMetadata:
 
 
 type MediaType = Literal["photo", "video", "gif"]
+# How the best audio of a service becomes a file: sent as it is (`proxy`), copied
+# through ffmpeg into a container (`copy`, SoundCloud) or always re-encoded (`encode`,
+# Vimeo). cobalt: the `soundcloud`, `vimeo` and `isHLS` branches of match-action.js.
+type BestAudioMode = Literal["proxy", "copy", "encode"]
 
 
 @dataclass(frozen=True)
@@ -49,6 +63,7 @@ class ExtractResult:
     needs_proxy: bool = False
     needs_remux: bool = False
     best_audio: OutputAudioFormat | None = None
+    best_audio_mode: BestAudioMode = "proxy"
     items: tuple[MediaItem, ...] = ()
     headers: Mapping[str, str] = field(default_factory=dict)
     filename_attributes: FilenameAttributes | None = None

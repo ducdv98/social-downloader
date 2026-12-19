@@ -14,7 +14,7 @@ import json
 import shutil
 import subprocess
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,6 +24,7 @@ import httpx
 import pytest
 from fastapi import Response
 from starlette.types import Message, Scope
+from support import LAST_INTERNAL, internal_tunnel
 
 from social_downloader.api import tunnel as tunnel_module
 from social_downloader.api.tunnel import convert_gif
@@ -90,8 +91,10 @@ async def _read(response: Response) -> bytes:
 
 def _convert_and_read(record: TunnelRecord) -> tuple[Response, bytes]:
     async def scenario() -> tuple[Response, bytes]:
-        async with httpx.AsyncClient() as client:
-            response = await convert_gif(client, record, slots=FfmpegSlots())
+        async with httpx.AsyncClient() as client, internal_tunnel(client) as internal:
+            response = await convert_gif(
+                client, record, slots=FfmpegSlots(), internal=internal
+            )
             return response, await _read(response)
 
     return asyncio.run(scenario())
@@ -117,6 +120,7 @@ def render_spy(monkeypatch: pytest.MonkeyPatch) -> _RenderSpy:
         slots: FfmpegSlots,
         estimated_length: int | None = None,
         binary: str = FFMPEG_BINARY,
+        cleanup: Callable[[], None] = lambda: None,
     ) -> Response:
         spy.calls.append((list(args), filename, binary))
         return Response(status_code=200, content=b"rendered")
@@ -171,20 +175,21 @@ def test_valid_plan_goes_to_render_with_the_filename(render_spy: _RenderSpy) -> 
     assert filename == "twitter_1.gif"
     assert binary == FFMPEG_BINARY
     assert args[-7:] == ["-vf", GIF_FILTER, "-loop", "0", "-f", "gif", "pipe:1"]
-    assert args[args.index("-i") + 1] == f"{CDN}/tweet_video/g.mp4"
+    assert args[args.index("-i") + 1].startswith("http://127.0.0.1:")
 
 
-def test_ffmpeg_gets_the_upstream_headers(render_spy: _RenderSpy) -> None:
+def test_ffmpeg_gets_an_internal_url_and_no_headers(
+    render_spy: _RenderSpy,
+) -> None:
     _convert_and_read(_record())
     args, _, _ = render_spy.calls[0]
-    blocks = [args[i + 1] for i, arg in enumerate(args) if arg == "-headers"]
-    assert len(blocks) == 1
-    lines = blocks[0].split("\r\n")
-    assert f"cookie: {COOKIE}" in lines  # the extractor's headers
-    assert f"user-agent: {GENERIC_USER_AGENT}" in lines
-    assert "accept-encoding: identity" in lines
-    assert "referer" not in blocks[0].lower()  # twitter has no SERVICE_HEADERS
-    assert "range" not in blocks[0].lower()  # ffmpeg reads the whole file
+    assert "-headers" not in args
+    assert COOKIE not in " ".join(args)  # the cookie never reaches the process list
+    url = args[args.index("-i") + 1]
+    assert url.startswith("http://127.0.0.1:")
+    assert "/itunnel?id=" in url
+    (stream,) = LAST_INTERNAL[-1].registry.streams()
+    assert stream.headers == {"cookie": COOKIE}
 
 
 # --- real ffmpeg against a local "CDN" ------------------------------------------------

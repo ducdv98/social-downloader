@@ -1,6 +1,6 @@
 # 0014: ffmpeg reads the CDN directly (the internal tunnel waits for Phase 9)
 
-- **Status:** Accepted
+- **Status:** Superseded by [0040](0040-internal-tunnel.md) (the `-headers` part; the whitelist, `-map 0:a:0?` and `frag_keyframe+empty_moov` rules still stand)
 - **Date:** 2026-12-05
 
 ## Context

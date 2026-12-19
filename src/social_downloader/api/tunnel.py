@@ -1,5 +1,5 @@
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Final
 from urllib.parse import quote
 
@@ -28,6 +28,7 @@ from social_downloader.infra.ffmpeg import (
 )
 from social_downloader.infra.ffmpeg_args import audio_args, gif_args, remux_args
 from social_downloader.infra.http import probe_length, upstream_headers
+from social_downloader.infra.internal_tunnel import InternalTunnel
 
 _COPIED_HEADERS: Final = ("accept-ranges", "content-type", "content-length")
 BUSY_RETRY_AFTER: Final = "5"  # seconds, sent with 503
@@ -55,12 +56,14 @@ class _FfmpegResponse(StreamingResponse):
         first: bytes,
         headers: Mapping[str, str],
         slots: FfmpegSlots,
+        cleanup: Callable[[], None],
     ) -> None:
         super().__init__(
             iter_output(ffmpeg.stdout, first), headers=headers, status_code=200
         )
         self.ffmpeg = ffmpeg
         self.slots = slots
+        self.cleanup = cleanup
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
@@ -70,6 +73,7 @@ class _FfmpegResponse(StreamingResponse):
                 await stop_ffmpeg(self.ffmpeg.process)
             finally:
                 self.slots.release()
+                self.cleanup()
 
 
 def content_disposition(filename: str) -> str:
@@ -89,15 +93,19 @@ async def render(
     slots: FfmpegSlots,
     estimated_length: int | None = None,
     binary: str = FFMPEG_BINARY,
+    cleanup: Callable[[], None] = lambda: None,
 ) -> Response:
+    """Run ffmpeg. ``cleanup`` runs once, when the response ends or never starts."""
     acquired = await slots.acquire()
     if not acquired:
+        cleanup()
         return Response(status_code=503, headers={"retry-after": BUSY_RETRY_AFTER})
 
     try:
         ffmpeg = await start_ffmpeg(args, binary=binary)
     except OSError:
         slots.release()
+        cleanup()
         return Response(status_code=500)
 
     handed_over = False
@@ -112,7 +120,7 @@ async def render(
             if estimated_length is not None
             else "-1",
         }
-        response = _FfmpegResponse(ffmpeg, first, headers, slots)
+        response = _FfmpegResponse(ffmpeg, first, headers, slots, cleanup)
         handed_over = True
         return response
     finally:
@@ -121,6 +129,7 @@ async def render(
                 await stop_ffmpeg(ffmpeg.process)
             finally:
                 slots.release()
+                cleanup()
 
 
 async def proxy(
@@ -157,32 +166,40 @@ async def remux(
     record: TunnelRecord,
     *,
     slots: FfmpegSlots,
+    internal: InternalTunnel,
     binary: str = FFMPEG_BINARY,
 ) -> Response:
     expected = {"merge": 2, "remux": 1, "mute": 1}.get(record.plan.processing)
     if expected is None or len(record.plan.urls) != expected:
         return Response(status_code=500)
 
-    container = record.plan.filename.rsplit(".", 1)[-1]
-    headers = upstream_headers(record.headers, record.service, None)
-    args = remux_args(
-        record.plan.urls,
-        container=container,
-        headers=headers,
-        subtitles_url=record.plan.subtitles_url,
-        mute=record.plan.processing == "mute",
-    )
-    if args is None:
+    if not internal.accepts(record):
         return Response(status_code=500)
+    container = record.plan.filename.rsplit(".", 1)[-1]
     estimated_length = await estimate_tunnel_length(
         client, record, multiplier=REMUX_MULTIPLIER
     )
+    inputs = internal.open(record, record.plan.urls, record.plan.subtitles_url)
+    if inputs is None:
+        return Response(status_code=500)
+    args = remux_args(
+        inputs.urls,
+        container=container,
+        subtitles_url=inputs.subtitles_url,
+        mute=record.plan.processing == "mute",
+        is_hls=record.plan.is_hls,
+        service=record.service,
+    )
+    if args is None:
+        internal.close(inputs.owner)
+        return Response(status_code=500)
     return await render(
         args,
         record.plan.filename,
         binary=binary,
         estimated_length=estimated_length,
         slots=slots,
+        cleanup=lambda: internal.close(inputs.owner),
     )
 
 
@@ -191,6 +208,7 @@ async def convert_audio(
     record: TunnelRecord,
     *,
     slots: FfmpegSlots,
+    internal: InternalTunnel,
     binary: str = FFMPEG_BINARY,
 ) -> Response:
     audio = record.plan.audio
@@ -198,19 +216,19 @@ async def convert_audio(
     if record.plan.processing != "audio" or len(record.plan.urls) != 1 or audio is None:
         return Response(status_code=500)
 
-    headers = upstream_headers(record.headers, record.service, None)
-
-    args = audio_args(
-        record.plan.urls[0],
-        fmt=audio.format,
-        bitrate=audio.bitrate,
-        copy=audio.copy,
-        headers=headers,
-    )
-    if args is None:
+    if not internal.accepts(record):
         return Response(status_code=500)
     estimated_length = await estimate_tunnel_length(
         client, record, multiplier=audio_multiplier(audio) * AUDIO_OVERHEAD
+    )
+    inputs = internal.open(record, record.plan.urls)
+    if inputs is None:
+        return Response(status_code=500)
+    args = audio_args(
+        inputs.urls[0],
+        fmt=audio.format,
+        bitrate=audio.bitrate,
+        copy=audio.copy,
     )
 
     return await render(
@@ -219,6 +237,7 @@ async def convert_audio(
         binary=binary,
         estimated_length=estimated_length,
         slots=slots,
+        cleanup=lambda: internal.close(inputs.owner),
     )
 
 
@@ -227,19 +246,21 @@ async def convert_gif(
     record: TunnelRecord,
     *,
     slots: FfmpegSlots,
+    internal: InternalTunnel,
     binary: str = FFMPEG_BINARY,
 ) -> Response:
     if record.plan.processing != "gif" or len(record.plan.urls) != 1:
         return Response(status_code=500)
 
-    headers = upstream_headers(record.headers, record.service, None)
-
-    args = gif_args(record.plan.urls[0], headers=headers)
-    if args is None:
+    if not internal.accepts(record):
         return Response(status_code=500)
     estimated_length = await estimate_tunnel_length(
         client, record, multiplier=GIF_MULTIPLIER
     )
+    inputs = internal.open(record, record.plan.urls)
+    if inputs is None:
+        return Response(status_code=500)
+    args = gif_args(inputs.urls[0])
 
     return await render(
         args,
@@ -247,6 +268,7 @@ async def convert_gif(
         binary=binary,
         estimated_length=estimated_length,
         slots=slots,
+        cleanup=lambda: internal.close(inputs.owner),
     )
 
 

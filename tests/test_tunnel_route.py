@@ -33,6 +33,7 @@ from social_downloader.infra.ffmpeg import (
     SLOT_WAIT_SECONDS,
     FfmpegSlots,
 )
+from social_downloader.infra.internal_tunnel import InternalTunnel
 from social_downloader.infra.memory_store import MemoryStore
 from social_downloader.services.tunnel import create_tunnel
 
@@ -334,6 +335,7 @@ def remux_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
         record: TunnelRecord,
         *,
         slots: FfmpegSlots,
+        internal: InternalTunnel,
         binary: str = FFMPEG_BINARY,
     ) -> Response:
         calls.append(record)
@@ -372,6 +374,7 @@ def audio_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
         record: TunnelRecord,
         *,
         slots: FfmpegSlots,
+        internal: InternalTunnel,
         binary: str = FFMPEG_BINARY,
     ) -> Response:
         calls.append(record)
@@ -434,6 +437,7 @@ def gif_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
         record: TunnelRecord,
         *,
         slots: FfmpegSlots,
+        internal: InternalTunnel,
         binary: str = FFMPEG_BINARY,
     ) -> Response:
         calls.append(record)
@@ -550,6 +554,7 @@ def test_ffmpeg_routes_get_the_lifespan_slots(
         record: TunnelRecord,
         *,
         slots: FfmpegSlots,
+        internal: InternalTunnel,
         binary: str = FFMPEG_BINARY,
     ) -> Response:
         seen.append(slots)
@@ -679,6 +684,7 @@ def test_ffmpeg_routes_get_the_binary_from_settings(
         record: TunnelRecord,
         *,
         slots: FfmpegSlots,
+        internal: InternalTunnel,
         binary: str = "not passed by the route",
     ) -> Response:
         seen.append(binary)

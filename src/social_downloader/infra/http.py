@@ -11,9 +11,15 @@ GENERIC_USER_AGENT: Final = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
 )
 
+# The VK Video iOS app's user agent, used for its API and CDN (cobalt `vkClientAgent`).
+VK_CLIENT_AGENT: Final = (
+    "com.vk.vkvideo.prod/1955 (iPhone, iOS 16.7.15, iPhone10,4, Scale/2.0) SAK/1.135"
+)
+
 SERVICE_HEADERS: Final[Mapping[str, Mapping[str, str]]] = {
     "bilibili": {"referer": "https://www.bilibili.com/"},
     "tiktok": {"referer": "https://www.tiktok.com/"},
+    "vk": {"user-agent": VK_CLIENT_AGENT},
 }
 
 APP_USER_AGENT: Final = (

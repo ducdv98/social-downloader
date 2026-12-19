@@ -1,7 +1,8 @@
 """Helpers shared by the extractor tests (pytest puts this folder on sys.path)."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -9,6 +10,7 @@ import httpx
 from social_downloader.domain.errors import ExtractError
 from social_downloader.domain.extractor import ExtractOptions, ExtractResult
 from social_downloader.infra.http import create_http_client
+from social_downloader.infra.internal_tunnel import InternalTunnel, serve_internal
 
 
 def options(**overrides: Any) -> ExtractOptions:
@@ -38,3 +40,14 @@ def run_extractor(
             return result
 
     return asyncio.run(scenario())
+
+
+LAST_INTERNAL: list[InternalTunnel] = []
+
+
+@asynccontextmanager
+async def internal_tunnel(client: httpx.AsyncClient) -> AsyncIterator[InternalTunnel]:
+    """A real internal server on 127.0.0.1; the last one is kept for the tests."""
+    async with serve_internal(client, retry_delay=0.01) as tunnel:
+        LAST_INTERNAL.append(tunnel)
+        yield tunnel

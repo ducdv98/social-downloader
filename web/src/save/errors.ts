@@ -154,6 +154,34 @@ export const ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
     "this video is currently live, so i can't download it yet. wait for the live stream to finish and try again!",
   ],
   [
+    'error.api.content.video.region',
+    "this video is region locked, and the processing instance is in a different location. try a different link!",
+  ],
+  [
+    'error.api.content.video.unavailable',
+    "i can't access this video. it may be restricted on {{ service }}'s side. try a different link!",
+  ],
+  [
+    'error.api.content.video.private',
+    "this video is private, so i can't access it. change its visibility or try another one!",
+  ],
+  [
+    'error.api.content.video.age',
+    "this video is age-restricted, so i can't access it anonymously. try again or try a different link!",
+  ],
+  [
+    'error.api.content.region',
+    "this content is region locked, and the processing instance is in a different location. try a different link!",
+  ],
+  [
+    'error.api.content.paid',
+    "this content requires purchase. cobalt can't download paid content. try a different link!",
+  ],
+  [
+    'error.api.content.post.private',
+    "couldn't get anything about this post because it's from a private account. try a different link!",
+  ],
+  [
     'error.api.content.post.age',
     "this post is age-restricted, so i can't access it anonymously. try again or try a different link!",
   ],

@@ -133,7 +133,11 @@ def _audio_plan(
     copy: bool
     if audio_format == "best":
         if result.best_audio is not None:
-            processing, fmt, copy = "proxy", result.best_audio, False
+            fmt = result.best_audio
+            if result.best_audio_mode == "proxy":
+                processing, copy = "proxy", False
+            else:
+                processing, copy = "audio", result.best_audio_mode == "copy"
         else:
             processing, fmt, copy = "audio", "m4a", True
     else:

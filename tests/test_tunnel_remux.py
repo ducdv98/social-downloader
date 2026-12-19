@@ -12,7 +12,7 @@ import json
 import shutil
 import subprocess
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,10 +22,12 @@ import httpx
 import pytest
 from fastapi import Response
 from starlette.types import Message, Scope
+from support import LAST_INTERNAL, internal_tunnel
 
 from social_downloader.api import tunnel as tunnel_module
 from social_downloader.api.tunnel import remux
 from social_downloader.domain.action import ProcessingType, TunnelPlan
+from social_downloader.domain.internal import InternalStream
 from social_downloader.domain.tunnel import TunnelRecord
 from social_downloader.infra.ffmpeg import FFMPEG_BINARY, FfmpegSlots
 from social_downloader.infra.http import GENERIC_USER_AGENT
@@ -84,8 +86,10 @@ async def _read(response: Response) -> bytes:
 
 def _remux_and_read(record: TunnelRecord) -> tuple[Response, bytes]:
     async def scenario() -> tuple[Response, bytes]:
-        async with httpx.AsyncClient() as client:
-            response = await remux(client, record, slots=FfmpegSlots())
+        async with httpx.AsyncClient() as client, internal_tunnel(client) as internal:
+            response = await remux(
+                client, record, slots=FfmpegSlots(), internal=internal
+            )
             return response, await _read(response)
 
     return asyncio.run(scenario())
@@ -111,6 +115,7 @@ def render_spy(monkeypatch: pytest.MonkeyPatch) -> _RenderSpy:
         slots: FfmpegSlots,
         estimated_length: int | None = None,
         binary: str = FFMPEG_BINARY,
+        cleanup: Callable[[], None] = lambda: None,
     ) -> Response:
         spy.calls.append((list(args), filename, binary))
         return Response(status_code=200, content=b"rendered")
@@ -178,25 +183,38 @@ def test_container_comes_from_the_last_dot(render_spy: _RenderSpy) -> None:
     assert args[-3:] == ["-f", "matroska", "pipe:1"]
 
 
-def test_ffmpeg_gets_the_upstream_headers(render_spy: _RenderSpy) -> None:
-    _remux_and_read(_record(subtitles_url=f"{CDN}/s.vtt"))
-    args, _, _ = render_spy.calls[0]
-    blocks = [args[i + 1] for i, arg in enumerate(args) if arg == "-headers"]
-    assert len(blocks) == 2  # the video and the subtitles
-    for block in blocks:
-        lines = block.split("\r\n")
-        assert f"cookie: {COOKIE}" in lines  # the extractor's headers
-        assert f"user-agent: {GENERIC_USER_AGENT}" in lines
-        assert "referer: https://www.tiktok.com/" in lines  # SERVICE_HEADERS
-        assert "accept-encoding: identity" in lines
-        assert "range" not in block.lower()  # ffmpeg asks for its own ranges
+def _registered() -> list[InternalStream]:
+    return LAST_INTERNAL[-1].registry.streams()
 
 
-def test_subtitles_url_reaches_the_arguments(render_spy: _RenderSpy) -> None:
+def test_ffmpeg_gets_internal_urls_and_no_headers(render_spy: _RenderSpy) -> None:
     _remux_and_read(_record(subtitles_url=f"{CDN}/s.vtt"))
     args, _, _ = render_spy.calls[0]
-    assert f"{CDN}/s.vtt" in args
+    assert "-headers" not in args
+    assert COOKIE not in " ".join(args)  # the cookie never reaches the process list
+    inputs = [args[i + 1] for i, arg in enumerate(args) if arg == "-i"]
+    assert len(inputs) == 2  # the video and the subtitles
+    for url in inputs:
+        assert url.startswith("http://127.0.0.1:")
+        assert "/itunnel?id=" in url
+
+
+def test_the_internal_streams_keep_the_upstream_headers(
+    render_spy: _RenderSpy,
+) -> None:
+    _remux_and_read(_record(subtitles_url=f"{CDN}/s.vtt"))
+    streams = _registered()
+    assert [s.url for s in streams] == [f"{CDN}/v.mp4", f"{CDN}/s.vtt"]
+    for stream in streams:
+        assert stream.service == "tiktok"
+        assert stream.headers == {"cookie": COOKIE}  # the record's headers, as given
+
+
+def test_subtitles_reach_the_arguments(render_spy: _RenderSpy) -> None:
+    _remux_and_read(_record(subtitles_url=f"{CDN}/s.vtt"))
+    args, _, _ = render_spy.calls[0]
     assert "mov_text" in args
+    assert f"{CDN}/s.vtt" in [s.url for s in _registered()]
 
 
 # --- mute goes through the same function (Phase 6, item 3a) --------------------------
@@ -232,7 +250,7 @@ def test_mute_plan_keeps_its_subtitles(render_spy: _RenderSpy) -> None:
     # cobalt: match-action.js line 36 gives `subtitles` to every tunnel.
     _remux_and_read(_record("mute", subtitles_url=f"{CDN}/s.vtt"))
     args, _, _ = render_spy.calls[0]
-    assert f"{CDN}/s.vtt" in args
+    assert f"{CDN}/s.vtt" in [s.url for s in _registered()]
     assert "mov_text" in args
     assert "-an" in args
 

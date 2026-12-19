@@ -29,6 +29,7 @@ from social_downloader.domain.estimate import GIF_MULTIPLIER, REMUX_MULTIPLIER
 from social_downloader.domain.tunnel import TunnelRecord
 from social_downloader.infra.ffmpeg import FFMPEG_BINARY, FfmpegSlots
 from social_downloader.infra.http import GENERIC_USER_AGENT
+from social_downloader.infra.internal_tunnel import InternalTunnel
 
 VIDEO = "https://cdn.example/v.mp4"
 AUDIO = "https://cdn.example/a.m4a"
@@ -176,6 +177,7 @@ def spies(monkeypatch: pytest.MonkeyPatch) -> _Spies:
         slots: FfmpegSlots,
         estimated_length: int | None = None,
         binary: str = FFMPEG_BINARY,
+        cleanup: Callable[[], None] = lambda: None,
     ) -> Response:
         spies.renders.append(estimated_length)
         spies.slots_seen.append(slots)
@@ -191,7 +193,9 @@ def _run_remux(record: TunnelRecord, slots: FfmpegSlots | None = None) -> Respon
         nonlocal slots
         slots = FfmpegSlots() if slots is None else slots
         async with httpx.AsyncClient() as client:
-            return await remux(client, record, slots=slots)
+            return await remux(
+                client, record, slots=slots, internal=InternalTunnel(client)
+            )
 
     return asyncio.run(scenario())
 
@@ -201,7 +205,9 @@ def _run_audio(record: TunnelRecord, slots: FfmpegSlots | None = None) -> Respon
         nonlocal slots
         slots = FfmpegSlots() if slots is None else slots
         async with httpx.AsyncClient() as client:
-            return await convert_audio(client, record, slots=slots)
+            return await convert_audio(
+                client, record, slots=slots, internal=InternalTunnel(client)
+            )
 
     return asyncio.run(scenario())
 
@@ -211,7 +217,9 @@ def _run_gif(record: TunnelRecord, slots: FfmpegSlots | None = None) -> Response
         nonlocal slots
         slots = FfmpegSlots() if slots is None else slots
         async with httpx.AsyncClient() as client:
-            return await convert_gif(client, record, slots=slots)
+            return await convert_gif(
+                client, record, slots=slots, internal=InternalTunnel(client)
+            )
 
     return asyncio.run(scenario())
 

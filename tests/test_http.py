@@ -17,6 +17,7 @@ from social_downloader.infra.http import (
     HTTP_TIMEOUT,
     PROBE_TIMEOUT,
     SERVICE_HEADERS,
+    VK_CLIENT_AGENT,
     create_http_client,
     probe_length,
     upstream_headers,
@@ -234,7 +235,12 @@ def test_service_headers_table() -> None:
     assert SERVICE_HEADERS == {
         "bilibili": {"referer": "https://www.bilibili.com/"},
         "tiktok": {"referer": "https://www.tiktok.com/"},
+        "vk": {"user-agent": VK_CLIENT_AGENT},
     }
+
+
+def test_vk_gets_its_app_user_agent_over_the_generic_one() -> None:
+    assert upstream_headers({}, "vk", None)["user-agent"] == VK_CLIENT_AGENT
 
 
 def test_upstream_headers_for_tiktok() -> None:

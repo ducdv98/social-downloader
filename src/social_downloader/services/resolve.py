@@ -5,7 +5,9 @@ from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor, ExtractResult
 from social_downloader.domain.url import Extracted
 
-_SERVICE_CONTEXT_CODES = frozenset({ErrorCode.FETCH_FAIL})
+_SERVICE_CONTEXT_CODES = frozenset(
+    {ErrorCode.FETCH_FAIL, ErrorCode.CONTENT_VIDEO_UNAVAILABLE}
+)
 
 
 async def resolve(
