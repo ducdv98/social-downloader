@@ -16,6 +16,7 @@ from social_downloader.domain.estimate import (
     audio_multiplier,
     estimate_length,
 )
+from social_downloader.domain.internal import InternalStream, is_chunked
 from social_downloader.domain.tunnel import TunnelRecord
 from social_downloader.infra.ffmpeg import (
     CHUNK_BYTES,
@@ -95,21 +96,24 @@ async def render(
     binary: str = FFMPEG_BINARY,
     cleanup: Callable[[], None] = lambda: None,
 ) -> Response:
-    """Run ffmpeg. ``cleanup`` runs once, when the response ends or never starts."""
-    acquired = await slots.acquire()
-    if not acquired:
-        cleanup()
-        return Response(status_code=503, headers={"retry-after": BUSY_RETRY_AFTER})
+    """Run ffmpeg. ``cleanup`` runs once, when the response ends or never starts.
 
-    try:
-        ffmpeg = await start_ffmpeg(args, binary=binary)
-    except OSError:
-        slots.release()
-        cleanup()
-        return Response(status_code=500)
-
+    Every step that can wait or be cancelled (the slot, the spawn, the first bytes)
+    sits inside the same ``try``, so a cancelled request still gives the slot back,
+    stops ffmpeg and closes the internal streams.
+    """
+    acquired = False
+    ffmpeg: FfmpegProcess | None = None
     handed_over = False
     try:
+        acquired = await slots.acquire()
+        if not acquired:
+            return Response(status_code=503, headers={"retry-after": BUSY_RETRY_AFTER})
+        try:
+            ffmpeg = await start_ffmpeg(args, binary=binary)
+        except OSError:
+            return Response(status_code=500)
+
         first = await ffmpeg.stdout.read(CHUNK_BYTES)
         if not first:
             return Response(status_code=500)
@@ -126,17 +130,44 @@ async def render(
     finally:
         if not handed_over:
             try:
-                await stop_ffmpeg(ffmpeg.process)
+                if ffmpeg is not None:
+                    await stop_ffmpeg(ffmpeg.process)
             finally:
-                slots.release()
+                if acquired:
+                    slots.release()
                 cleanup()
 
 
 async def proxy(
-    client: httpx.AsyncClient, record: TunnelRecord, range_header: str | None
+    client: httpx.AsyncClient,
+    record: TunnelRecord,
+    range_header: str | None,
+    *,
+    internal: InternalTunnel | None = None,
 ) -> Response:
     if record.plan.processing != "proxy" or len(record.plan.urls) != 1:
         return Response(status_code=500)
+
+    # YouTube and VK throttle one long download: read them in `Range` chunks, like
+    # cobalt does for every stream of those services (ADR 0040).
+    if (
+        internal is not None
+        and internal.accepts(record)
+        and is_chunked(record.service, is_hls=record.plan.is_hls)
+    ):
+        stream = InternalStream(
+            url=record.plan.urls[0],
+            service=record.service,
+            headers=record.headers,
+            chunked=True,
+        )
+        chunked = await internal.chunked_response(stream, range_header)
+        if chunked is not None:
+            chunked.headers["content-disposition"] = content_disposition(
+                record.plan.filename
+            )
+            chunked.headers["cross-origin-resource-policy"] = "cross-origin"
+            return chunked
 
     headers = upstream_headers(record.headers, record.service, range_header)
     upstream_request = client.build_request("GET", record.plan.urls[0], headers=headers)

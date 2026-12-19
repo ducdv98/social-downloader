@@ -22,3 +22,12 @@ Each row is a deliberate difference, found while porting `rutube`, `dailymotion`
 | Instagram | `story` crashes (`media.items`) when the reel is missing | `fetch.empty` | |
 | Rutube | `HLS.parse(...).variants.reduce` throws on an empty list | `fetch.empty` | |
 | all HLS services | duration limit read as a number of seconds or milliseconds by hand | `is_too_long(..., unit=...)` | ADR 0038 |
+| SoundCloud | opus and mp3 presets only | falls back to the biggest `aac_<n>k` HLS stream (best audio `m4a`) | a live 2026 track listed only `aac_160k` and `aac_96k`, so cobalt's code answers `fetch.empty` |
+| Bluesky | a quote post with images goes to the video parser (`fetch.empty`) | goes to the picker code | same data shape as a plain images post |
+| Dailymotion | no subtitles | subtitles of the selected variant's `SUBTITLES` group only | a track of another group could belong to another rendition |
+| Vimeo | `rendition.endswith('p')` then `parseInt` | the label must be `<digits>p` | a malformed label can't hide a good file |
+| Instagram | the first non-empty payload ends the chain | a payload counts when it holds media; else the next method runs | a half-empty answer no longer hides a good one |
+
+Known and not changed: Vimeo video requests never use the HLS master (cobalt too); a
+YouTube `youtubeVideoContainer` that doesn't fit the chosen codec is passed to ffmpeg as
+given (cobalt too); the live suite skips some services by error code (see `BLOCKED`).

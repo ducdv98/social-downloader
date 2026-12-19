@@ -141,5 +141,9 @@ class BlueskyExtractor:
                     return ExtractError(ErrorCode.FETCH_EMPTY)
                 if media.get("$type") == "app.bsky.embed.external#view":
                     return self._gif(media.get("external"), name)
+                if media.get("$type") == "app.bsky.embed.images#view":
+                    return self._images(
+                        media, name
+                    )  # cobalt sends these to the video code
                 return await self._video(media, name)
         return ExtractError(ErrorCode.FETCH_EMPTY)

@@ -28,6 +28,7 @@ class HlsVariant:
     height: int | None = None
     codecs: str = ""
     audio_group: str | None = None
+    subtitles_group: str | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ def parse_master(text: str, base_url: str) -> HlsMaster:
                     height=int(size.group(2)) if size else None,
                     codecs=pending.get("CODECS", ""),
                     audio_group=pending.get("AUDIO"),
+                    subtitles_group=pending.get("SUBTITLES"),
                 )
             )
             pending = None

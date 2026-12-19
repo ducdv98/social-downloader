@@ -189,7 +189,10 @@ def extract_new_post(data: dict[str, Any], post_id: str) -> ExtractResult | None
         for entry in carousel:
             if not entry or not entry.get("image_versions2"):
                 continue
-            image = entry["image_versions2"]["candidates"][0]["url"]
+            candidates = entry["image_versions2"].get("candidates") or []
+            if not candidates:
+                continue
+            image = candidates[0]["url"]
             if entry.get("video_versions"):
                 items.append(
                     _picker_item(
@@ -450,12 +453,15 @@ class InstagramExtractor:
 
     # --- the chain ---------------------------------------------------------------
 
-    async def _first(self, attempts: list[Attempt]) -> dict[str, Any] | None:
-        for attempt in attempts:
-            data = await attempt()
-            if has_data(data):
-                return data
-        return None
+    @staticmethod
+    def _result(data: dict[str, Any], post_id: str) -> ExtractResult | None:
+        """The media of one payload, or None when it holds none (or is malformed)."""
+        try:
+            if "gql_data" in data:
+                return extract_old_post(data, post_id)
+            return extract_new_post(data, post_id)
+        except (KeyError, IndexError, TypeError, AttributeError):
+            return None
 
     async def _get_post(self, post_id: str) -> ExtractResult | ExtractError:
         cookie = self.cookies.get("instagram")
@@ -483,16 +489,19 @@ class InstagramExtractor:
         if cookie:
             attempts.append(lambda: self._gql(post_id, cookie))
 
-        data = await self._first(attempts)
-        if data is None:
-            return await self._error_context(post_id)
-
-        result = (
-            extract_old_post(data, post_id)
-            if "gql_data" in data
-            else extract_new_post(data, post_id)
-        )
-        return result if result is not None else ExtractError(ErrorCode.FETCH_EMPTY)
+        # A payload counts only when it holds media; otherwise the next method runs.
+        saw_data = False
+        for attempt in attempts:
+            data = await attempt()
+            if not has_data(data) or data is None:
+                continue
+            saw_data = True
+            result = self._result(data, post_id)
+            if result is not None:
+                return result
+        if saw_data:
+            return ExtractError(ErrorCode.FETCH_EMPTY)
+        return await self._error_context(post_id)
 
     # --- stories (need a cookie) -------------------------------------------------
 

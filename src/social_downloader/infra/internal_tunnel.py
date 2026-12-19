@@ -9,6 +9,7 @@ that every segment comes back through here too.
 
 import asyncio
 import contextlib
+import re
 import socket
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager
@@ -30,6 +31,7 @@ from social_downloader.domain.internal import (
     INTERNAL_ID_RE,
     InternalRegistry,
     InternalStream,
+    OwnerClosed,
     PlaylistRejected,
     is_chunked,
     is_hls_response,
@@ -52,6 +54,7 @@ _COPIED_HEADERS: Final = (
     "accept-ranges",
 )
 _PLAYLIST_TYPE: Final = "application/vnd.apple.mpegurl"
+_CONTENT_RANGE: Final = re.compile(r"bytes (\d+)-")
 
 
 @dataclass(frozen=True)
@@ -61,6 +64,14 @@ class InternalInputs:
     owner: str
     urls: tuple[str, ...]
     subtitles_url: str | None
+
+
+def _starts_at(response: httpx.Response, position: int) -> bool:
+    """A 206 must start where we asked; a 200 is the whole file (we skip into it)."""
+    if response.status_code != 206:
+        return True
+    found = _CONTENT_RANGE.match(response.headers.get("content-range", ""))
+    return found is None or int(found.group(1)) == position
 
 
 class ChunkedReadFailed(Exception):
@@ -86,6 +97,32 @@ class _UpstreamStream(StreamingResponse):
         finally:
             with anyio.CancelScope(shield=True):
                 await self.upstream.aclose()
+
+
+class _ChunkedStream(StreamingResponse):
+    """A streaming response that always closes its chunk reader.
+
+    When the client leaves while a block is being sent, the reader is suspended at a
+    `yield`; closing it here (not at garbage collection) frees the upstream request.
+    """
+
+    def __init__(
+        self,
+        chunks: AsyncIterator[bytes],
+        status_code: int,
+        headers: dict[str, str],
+    ) -> None:
+        super().__init__(chunks, status_code=status_code, headers=headers)
+        self.chunks = chunks
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                aclose = getattr(self.chunks, "aclose", None)
+                if aclose is not None:
+                    await aclose()
 
 
 class InternalTunnel:
@@ -130,6 +167,7 @@ class InternalTunnel:
             return None
         self._owner_count += 1
         owner = f"{self._owner_count}"
+        self.registry.begin(owner)
         chunked = is_chunked(record.service, is_hls=record.plan.is_hls)
 
         def add(url: str, *, chunk: bool) -> str:
@@ -139,7 +177,9 @@ class InternalTunnel:
                 headers=record.headers,
                 chunked=chunk,
             )
-            return self._url_for(self.registry.add(stream, owner))
+            stream_id = self.registry.add(stream, owner)
+            assert stream_id is not None  # `begin` ran just above
+            return self._url_for(stream_id)
 
         return InternalInputs(
             owner=owner,
@@ -169,7 +209,7 @@ class InternalTunnel:
         stream, owner = entry
         range_header = request.headers.get("range")
         if stream.chunked:
-            response = await self._chunked(stream, range_header)
+            response = await self.chunked_response(stream, range_header)
             if response is not None:
                 return response
         return await self._generic(stream, owner, range_header)
@@ -235,7 +275,10 @@ class InternalTunnel:
             child = InternalStream(
                 url=url, service=stream.service, headers=stream.headers
             )
-            return self._url_for(self.registry.add(child, owner))
+            child_id = self.registry.add(child, owner)
+            if child_id is None:  # the outer tunnel ended while we read the playlist
+                raise OwnerClosed(owner)
+            return self._url_for(child_id)
 
         try:
             text = rewrite_playlist(
@@ -243,6 +286,8 @@ class InternalTunnel:
             )
         except PlaylistRejected:
             return Response(status_code=502)
+        except OwnerClosed:
+            return Response(status_code=410)
         return Response(text, media_type=_PLAYLIST_TYPE)
 
     # --- chunked reads (YouTube and VK, ticket 04) -----------------------------------
@@ -261,7 +306,7 @@ class InternalTunnel:
         finally:
             await head.aclose()
 
-    async def _chunked(
+    async def chunked_response(
         self, stream: InternalStream, range_header: str | None
     ) -> Response | None:
         """The file in `Range` chunks, or None when the size is unknown."""
@@ -281,10 +326,10 @@ class InternalTunnel:
             response_headers["content-type"] = content_type
         if wanted is not None:
             response_headers["content-range"] = f"bytes {start}-{end}/{size}"
-        return StreamingResponse(
+        return _ChunkedStream(
             self._read_chunks(url, headers, start, end),
-            status_code=206 if wanted is not None else 200,
-            headers=response_headers,
+            206 if wanted is not None else 200,
+            response_headers,
         )
 
     async def _read_chunks(
@@ -310,7 +355,9 @@ class InternalTunnel:
                 response = await self.client.send(
                     request, stream=True, follow_redirects=True
                 )
-                if response.status_code in (200, 206):
+                if response.status_code in (200, 206) and _starts_at(
+                    response, position
+                ):
                     ignored = response.status_code == 200
                     skip = position if ignored else 0
                     limit = end - position + 1 if ignored else last - position + 1
@@ -375,6 +422,7 @@ async def serve_internal(
         log_config=None,
         access_log=False,
         timeout_graceful_shutdown=2,
+        proxy_headers=False,  # the route must see the socket's own peer address
     )
     server = _InternalServer(config)
     task = asyncio.create_task(server.serve(sockets=[sock]))

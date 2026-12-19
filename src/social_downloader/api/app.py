@@ -626,7 +626,12 @@ async def _serve_tunnel(
     processing = result.plan.processing
     match processing:
         case "proxy":
-            response = await proxy(client, result, request.headers.get("range"))
+            response = await proxy(
+                client,
+                result,
+                request.headers.get("range"),
+                internal=internal,
+            )
         case "merge" | "remux" | "mute":
             response = await remux(
                 client,
@@ -674,7 +679,7 @@ async def tunnel(
 
 
 @app.get("/metrics", include_in_schema=False)
-async def prometheus_metrics(
+def prometheus_metrics(
     request: Request, settings: Annotated[Settings, Depends(get_settings)]
 ) -> Response:
     """Prometheus text, for a scraper that sends `Authorization: Bearer <token>`.

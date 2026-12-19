@@ -67,6 +67,20 @@ cobalt solves this with a second Express app on `127.0.0.1:<random port>`
   first missing byte, ends the stream with an error after repeated failures with no
   progress, and copes with a server that ignores `Range` (200 with the whole file:
   skip what was sent). When the size is unknown it falls back to one plain stream.
+- **Owners are explicit.** `InternalRegistry.begin(owner)` opens an owner and
+  `close(owner)` ends it; `add` refuses a stream for an owner that is not active. An HLS
+  playlist still being read when its outer tunnel ends therefore can't leave children
+  behind (the route answers 410). `render` puts the slot, the spawn and the first read
+  under one `try`, so a request cancelled at any of them still releases the slot, stops
+  ffmpeg and calls `cleanup`.
+- **The public `proxy` path is chunked too** for `youtube` and `vk` (cobalt sends every
+  stream of those services through its internal reader): `proxy(..., internal=...)` calls
+  `InternalTunnel.chunked_response` and adds the download headers. A chunk response is a
+  `_ChunkedStream` that closes its reader when the client leaves, even in the middle of
+  sending a block. A `206` whose `Content-Range` starts elsewhere than the byte asked for
+  counts as a failed try.
+- The internal uvicorn server runs with `proxy_headers=False`, so `request.client` is
+  always the socket's peer.
 - **Estimated length** for HLS stays `-1` (cobalt samples five random segments; not
   worth it yet).
 

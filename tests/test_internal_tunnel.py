@@ -6,8 +6,9 @@ The route is called through httpx's ASGI transport, so no socket is needed, and 
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, MutableMapping
 from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
 import pytest
@@ -18,6 +19,7 @@ from social_downloader.infra.http import GENERIC_USER_AGENT
 from social_downloader.infra.internal_tunnel import (
     ChunkedReadFailed,
     InternalTunnel,
+    _ChunkedStream,
 )
 
 CDN = "https://cdn.example"
@@ -496,3 +498,88 @@ def test_a_client_that_leaves_cancels_the_chunk_in_flight() -> None:
             return closed.is_set()
 
     assert asyncio.run(scenario()) is True
+
+
+# --- fixes from the review (ADR 0040) -------------------------------------------------
+
+
+def test_a_playlist_read_after_its_tunnel_ended_registers_nothing(rig: Rig) -> None:
+    rig.cdn.files["/p/index.m3u8"] = PLAYLIST
+    rig.cdn.content_types["/p/index.m3u8"] = "application/vnd.apple.mpegurl"
+    inputs = rig.tunnel.open(_record(is_hls=True), [f"{CDN}/p/index.m3u8"])
+    assert inputs is not None
+    original = rig.cdn.__call__
+
+    def closing(request: httpx.Request) -> httpx.Response:
+        rig.tunnel.close(inputs.owner)  # the outer tunnel ends while we fetch
+        return original(request)
+
+    rig.tunnel.client = httpx.AsyncClient(transport=httpx.MockTransport(closing))
+    response = asyncio.run(rig.get(inputs.urls[0].removeprefix("http://127.0.0.1:0")))
+    assert response.status_code == 410
+    assert len(rig.tunnel.registry) == 0
+
+
+def test_a_206_that_starts_elsewhere_is_not_copied_into_the_output(rig: Rig) -> None:
+    def wrong_offset(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"content-length": "25"})
+        return reply(206, b"x" * 10, **{"content-range": "bytes 5-14/25"})
+
+    rig.tunnel.client = httpx.AsyncClient(transport=httpx.MockTransport(wrong_offset))
+
+    async def read() -> bytes:
+        parts = [p async for p in rig.tunnel._read_chunks(f"{CDN}/a", {}, 0, 24)]
+        return b"".join(parts)
+
+    with pytest.raises(ChunkedReadFailed):
+        asyncio.run(read())
+
+
+def test_leaving_while_a_block_is_sent_closes_the_upstream() -> None:
+    """The reader sits at a `yield` when the client goes: it must still close."""
+
+    async def scenario() -> bool:
+        closed = asyncio.Event()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(206, stream=_WatchedStream(closed))
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            tunnel = InternalTunnel(client, chunk_size=10, retries=0, retry_delay=0)
+            response = _ChunkedStream(
+                tunnel._read_chunks(f"{CDN}/a.mp4", {}, 0, 99), 200, {}
+            )
+            sent = asyncio.Event()
+
+            async def receive() -> dict[str, Any]:
+                await sent.wait()  # the client leaves right after the first block
+                return {"type": "http.disconnect"}
+
+            async def send(message: MutableMapping[str, Any]) -> None:
+                if message["type"] == "http.response.body" and message.get("body"):
+                    sent.set()
+                    await asyncio.sleep(0.05)  # the client is slow to take the block
+
+            await response(
+                {"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send
+            )
+            return closed.is_set()
+
+    assert asyncio.run(scenario()) is True
+
+
+def test_the_internal_server_does_not_trust_forwarded_addresses() -> None:
+    from social_downloader.infra.internal_tunnel import serve_internal
+
+    async def scenario() -> int:
+        async with httpx.AsyncClient() as client, serve_internal(client) as tunnel:
+            async with httpx.AsyncClient() as caller:
+                # `X-Forwarded-For` from the loopback peer must not make us "remote"
+                response = await caller.get(
+                    f"http://127.0.0.1:{tunnel.port}/itunnel?id=" + "A" * 22,
+                    headers={"x-forwarded-for": "203.0.113.5"},
+                )
+                return response.status_code
+
+    assert asyncio.run(scenario()) == 404  # looked up, not refused with 403

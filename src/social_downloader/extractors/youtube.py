@@ -117,12 +117,21 @@ class YoutubeExtractor:
     async def _info(self, video_id: str) -> dict[str, Any] | ExtractError:
         handle = self.cookies.get("youtube")
         cookie = str(handle.cookie) if handle is not None else None
+        # The slot is given back when the thread ends, not when we stop waiting: a
+        # thread cannot be cancelled, so a timeout must not free room for a fifth one.
+        await self._slots.acquire()
+        job = asyncio.ensure_future(asyncio.to_thread(self.fetch, video_id, cookie))
+
+        def finished(done: "asyncio.Future[dict[str, Any]]") -> None:
+            self._slots.release()
+            if not done.cancelled():
+                done.exception()  # read it, so an unwaited failure is not logged
+
+        job.add_done_callback(finished)
         try:
-            async with self._slots:
-                return await asyncio.wait_for(
-                    asyncio.to_thread(self.fetch, video_id, cookie),
-                    timeout=EXTRACT_TIMEOUT_SECONDS,
-                )
+            return await asyncio.wait_for(
+                asyncio.shield(job), timeout=EXTRACT_TIMEOUT_SECONDS
+            )
         except YoutubeFetchError as error:
             return ExtractError(error_for_message(str(error)))
         except TimeoutError:

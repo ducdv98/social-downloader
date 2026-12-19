@@ -22,7 +22,8 @@ HLS_MIME_TYPES: Final = frozenset(
     {"application/vnd.apple.mpegurl", "audio/mpegurl", "application/x-mpegurl"}
 )
 
-_URI_ATTRIBUTE: Final = re.compile(r'URI="([^"]*)"')
+# an attribute name starts after `:` or `,`, so `DATA-URI="..."` is not a URI
+_URI_ATTRIBUTE: Final = re.compile(r'(?<=[:,])URI="([^"]*)"')
 _RANGE: Final = re.compile(r"bytes=(\d*)-(\d*)")
 
 
@@ -32,6 +33,10 @@ class InternalStream:
     service: str
     headers: Mapping[str, str] = field(default_factory=dict)
     chunked: bool = False
+
+
+class OwnerClosed(Exception):
+    """A stream was added for an outer tunnel that has already ended."""
 
 
 class PlaylistRejected(ValueError):
@@ -44,11 +49,19 @@ class InternalRegistry:
     def __init__(self) -> None:
         self._streams: dict[str, tuple[InternalStream, str]] = {}
         self._owned: dict[str, set[str]] = {}
+        self._active: set[str] = set()
 
     def __len__(self) -> int:
         return len(self._streams)
 
-    def add(self, stream: InternalStream, owner: str) -> str:
+    def begin(self, owner: str) -> None:
+        """An outer tunnel starts: only an active owner may get streams."""
+        self._active.add(owner)
+
+    def add(self, stream: InternalStream, owner: str) -> str | None:
+        """Register a stream; None when the owner has ended (nothing would close it)."""
+        if owner not in self._active:
+            return None
         stream_id = secrets.token_urlsafe(INTERNAL_ID_BYTES)
         self._streams[stream_id] = (stream, owner)
         self._owned.setdefault(owner, set()).add(stream_id)
@@ -61,6 +74,7 @@ class InternalRegistry:
         return self._streams.get(stream_id)
 
     def close(self, owner: str) -> None:
+        self._active.discard(owner)
         for stream_id in self._owned.pop(owner, set()):
             self._streams.pop(stream_id, None)
 
@@ -107,13 +121,15 @@ def rewrite_playlist(text: str, base_url: str, make_url: Callable[[str], str]) -
         line = raw.strip()
         if not line:
             lines.append(raw)
-        elif line.startswith("#"):
+        elif line.startswith("#EXT"):
             lines.append(
                 _URI_ATTRIBUTE.sub(
                     lambda m: f'URI="{_rewrite_uri(m.group(1), base_url, make_url)}"',
                     line,
                 )
             )
+        elif line.startswith("#"):
+            lines.append(raw)  # a comment
         else:
             lines.append(_rewrite_uri(line, base_url, make_url))
     return "\n".join(lines) + "\n"

@@ -203,6 +203,7 @@ def choose(
 # specific texts come first.
 _MESSAGE_ERRORS: Final[tuple[tuple[tuple[str, ...], ErrorCode], ...]] = (
     (("not a bot",), ErrorCode.YOUTUBE_LOGIN),
+    (("drm",), ErrorCode.YOUTUBE_DRM),
     (
         ("confirm your age", "age-restricted", "inappropriate for some users"),
         ErrorCode.CONTENT_VIDEO_AGE,

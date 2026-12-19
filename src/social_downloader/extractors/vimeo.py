@@ -1,3 +1,4 @@
+import re
 from typing import Any, Final
 from urllib.parse import urljoin
 
@@ -19,6 +20,7 @@ PLAYER_URL: Final = "https://player.vimeo.com/"
 HLS_CDN: Final = "akfire_interconnect_quic"
 AUTH_ERROR: Final = 8003
 MAX_QUALITY: Final = 9000
+_RENDITION: Final = re.compile(r"(\d+)p")
 
 # The widths of Vimeo's HLS renditions and the quality label each one means (cobalt).
 _WIDTH_TO_HEIGHT: Final = {
@@ -179,20 +181,18 @@ class VimeoExtractor:
         files = info.get("files")
         if not isinstance(files, list):
             return None
-        renditions = [
-            f
-            for f in files
-            if isinstance(f, dict)
-            and str(f.get("rendition", "")).endswith("p")
-            and f.get("link")
-        ]
         wanted = _wanted_height(options)
         match: dict[str, Any] | None = None
-        for candidate in renditions:
-            if match is None or abs(int(candidate["rendition"][:-1]) - wanted) <= abs(
-                int(match["rendition"][:-1]) - wanted
-            ):
-                match = candidate
+        match_height = 0
+        for candidate in files:
+            if not isinstance(candidate, dict) or not candidate.get("link"):
+                continue
+            label = _RENDITION.fullmatch(str(candidate.get("rendition", "")))
+            if label is None:  # "hls", "dash", or anything that is not `<height>p`
+                continue
+            height = int(label.group(1))
+            if match is None or abs(height - wanted) <= abs(match_height - wanted):
+                match, match_height = candidate, height
         if match is None:
             return None
 

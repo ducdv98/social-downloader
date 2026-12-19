@@ -176,6 +176,7 @@ class DailymotionExtractor:
                     r
                     for r in master.renditions
                     if r.type == "SUBTITLES"
+                    and r.group_id == best.subtitles_group
                     and r.uri
                     and (r.language or "").lower().startswith(options.subtitle_lang)
                 ),

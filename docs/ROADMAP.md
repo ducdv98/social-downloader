@@ -107,7 +107,7 @@ Take one batch per session (ADR 0036). Tick boxes as you go.
 - [x] Optional session JWT (built with the standard library; Turnstile, `POST /session` with its own limit, the `Bearer` check on `POST /` skipped for an accepted key; ADR 0021)
 - [x] structlog JSON logs (no request logs, uvicorn's access log off, the `social-downloader` entry point; ADR 0022) and a liveness-only `GET /health` (ADR 0023)
 - [x] CORS (`CORS_WILDCARD`, `CORS_URL`; Starlette's `CORSMiddleware` built from the settings, outside every check; open questions 44 and 50; ADR 0024)
-- [ ] Prometheus metrics (deferred on 2026-12-12; the proposal is in open question 54; moved to item 12.5 on 2026-12-19)
+- [x] Prometheus metrics (deferred on 2026-12-12; the proposal was open question 54; done in item 12.5 on 2026-12-19, ADR 0043)
 
 ## Phase 8: Deploy
 
@@ -167,8 +167,8 @@ Take one batch per session (ADR 0036). Tick boxes as you go.
 **Concepts:** HLS playlists (`m3u8`) and segments, an internal tunnel that feeds ffmpeg through our own server, `Range` requests in chunks, client emulation, scheduled CI jobs, Prometheus metrics.
 **Reference:** `stream/internal-hls.js`, `stream/internal.js`, `core/itunnel.js`, `services/rutube.js`, `dailymotion.js`, `soundcloud.js`, `vimeo.js`, `vk.js`, `bluesky.js`, `instagram.js`, `youtube.js`.
 
-- [ ] 12.1 HLS support and the internal tunnel for ffmpeg inputs (cobalt `core/itunnel.js`, `stream/internal.js`, `stream/internal-hls.js`: headers and 8 MB `Range` chunks in Python, retry after 403, no cookies in ffmpeg's arguments; replaces `-headers`, ADR 0014), proven by Rutube and Dailymotion
-- [ ] 12.2 SoundCloud, Vimeo, VK and Bluesky (HLS, subtitles, pickers)
-- [ ] 12.3 Instagram (several fallbacks, cookies, pickers)
-- [ ] 12.4 YouTube: research first (a library such as `yt-dlp` internals or `pytubefix` vs a port of cobalt's `youtubei.js` use) and record the choice in an ADR, then the extractor
-- [ ] 12.5 Operations: a live test suite run on a schedule (one real link per service), and Prometheus metrics (open question 54)
+- [x] 12.1 HLS support and the internal tunnel for ffmpeg inputs (cobalt `core/itunnel.js`, `stream/internal.js`, `stream/internal-hls.js`: headers and 8 MB `Range` chunks in Python, retry after 403, no cookies in ffmpeg's arguments; replaces `-headers`, ADR 0014), proven by Rutube and Dailymotion
+- [x] 12.2 SoundCloud, Vimeo, VK and Bluesky (HLS, subtitles, pickers)
+- [x] 12.3 Instagram (several fallbacks, cookies, pickers)
+- [x] 12.4 YouTube: research first (a library such as `yt-dlp` internals or `pytubefix` vs a port of cobalt's `youtubei.js` use) and record the choice in an ADR, then the extractor (**chosen: yt-dlp as a library, selection stays ours, ADR 0042**)
+- [x] 12.5 Operations: a live test suite run on a schedule (one real link per service), and Prometheus metrics (open question 54)

@@ -25,31 +25,44 @@ def _stream(url: str = "https://cdn.example/a.mp4") -> InternalStream:
 # --- registry -------------------------------------------------------------------------
 
 
-def test_ids_have_the_length_the_route_checks() -> None:
+def _registry(*owners: str) -> InternalRegistry:
     registry = InternalRegistry()
-    stream_id = registry.add(_stream(), "o1")
-    assert INTERNAL_ID_RE.fullmatch(stream_id)
+    for owner in owners:
+        registry.begin(owner)
+    return registry
+
+
+def _add(registry: InternalRegistry, owner: str) -> str:
+    stream_id = registry.add(_stream(), owner)
+    assert stream_id is not None
+    return stream_id
+
+
+def test_ids_have_the_length_the_route_checks() -> None:
+    assert INTERNAL_ID_RE.fullmatch(_add(_registry("o1"), "o1"))
 
 
 def test_ids_are_unique() -> None:
-    registry = InternalRegistry()
-    ids = {registry.add(_stream(), "o1") for _ in range(50)}
-    assert len(ids) == 50
+    registry = _registry("o1")
+    assert len({_add(registry, "o1") for _ in range(50)}) == 50
 
 
 def test_get_returns_the_stream_and_its_owner() -> None:
-    registry = InternalRegistry()
+    registry = _registry("o1")
     stream = _stream()
     stream_id = registry.add(stream, "o1")
+    assert stream_id is not None
     assert registry.get(stream_id) == (stream, "o1")
     assert registry.get("A" * 22) is None
 
 
 def test_close_removes_only_that_owners_streams() -> None:
-    registry = InternalRegistry()
-    first = registry.add(_stream(), "o1")
-    second = registry.add(_stream(), "o1")
-    other = registry.add(_stream(), "o2")
+    registry = _registry("o1", "o2")
+    first, second, other = (
+        _add(registry, "o1"),
+        _add(registry, "o1"),
+        _add(registry, "o2"),
+    )
     registry.close("o1")
     assert registry.get(first) is None
     assert registry.get(second) is None
@@ -60,6 +73,18 @@ def test_close_removes_only_that_owners_streams() -> None:
 def test_closing_an_unknown_owner_is_harmless() -> None:
     registry = InternalRegistry()
     registry.close("nobody")
+    assert len(registry) == 0
+
+
+def test_a_stream_for_an_owner_that_never_began_is_refused() -> None:
+    assert InternalRegistry().add(_stream(), "o1") is None
+
+
+def test_a_stream_for_an_owner_that_already_ended_is_refused() -> None:
+    # An HLS playlist read in flight must not leave streams nobody will close.
+    registry = _registry("o1")
+    registry.close("o1")
+    assert registry.add(_stream(), "o1") is None
     assert len(registry) == 0
 
 
@@ -262,3 +287,15 @@ def test_parse_range(
     header: str | None, size: int, expected: tuple[int, int] | None
 ) -> None:
     assert parse_range(header, size) == expected
+
+
+def test_a_uri_inside_a_comment_or_another_attribute_is_not_rewritten() -> None:
+    text = (
+        '# a comment with URI="https://evil.example/x"\n'
+        '#EXT-X-SESSION-DATA:DATA-ID="a",DATA-URI="https://x/y"\n'
+        "#EXTINF:1,\ns.ts\n"
+    )
+    out, seen = _rewrite(text)
+    assert seen == ["https://cdn.example/path/s.ts"]
+    assert 'URI="https://evil.example/x"' in out
+    assert 'DATA-URI="https://x/y"' in out

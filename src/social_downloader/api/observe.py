@@ -26,6 +26,9 @@ _ERROR_CODES: Final = frozenset(
 _PROCESSING: Final = frozenset({"proxy", "merge", "remux", "mute", "audio", "gif"})
 _TUNNEL_STAGES: Final = frozenset({"probe", "rejected"})
 _RULES: Final = frozenset({"api", "tunnel", "session"})
+_OUTCOMES: Final = frozenset(
+    {"redirect", "tunnel", "picker", "local-processing", "error"}
+)
 
 
 def _service(value: str | None) -> str:
@@ -35,7 +38,7 @@ def _service(value: str | None) -> str:
 def answer(service: str | None, status: str, error_code: str | None = None) -> None:
     """One answer of `POST /`; `error_code` is the full `error.api.` code."""
     label = _service(service)
-    metrics.REQUESTS.labels(label, status).inc()
+    metrics.REQUESTS.labels(label, status if status in _OUTCOMES else OTHER).inc()
     if status == "error":
         code = (error_code or "").removeprefix(ERROR_PREFIX)
         metrics.ERRORS.labels(label, code if code in _ERROR_CODES else OTHER).inc()

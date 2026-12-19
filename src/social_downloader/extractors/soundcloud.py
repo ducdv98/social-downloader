@@ -43,6 +43,12 @@ def _best_for_preset(
     return inferior
 
 
+def _aac_bitrate_rank(entry: dict[str, Any]) -> int:
+    """Sort key: the biggest `aac_<n>k` preset goes last, where the helper looks."""
+    found = re.fullmatch(r"aac_(\d+)k", str(entry.get("preset", "")))
+    return int(found.group(1)) if found else 0
+
+
 class SoundCloudExtractor:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self.client = client
@@ -142,9 +148,10 @@ class SoundCloudExtractor:
         if selected is None:
             # Deviation (ADR 0041): in 2026 many tracks list only `aac_160k` and
             # `aac_96k` HLS streams, so cobalt's opus and mp3 presets find nothing.
-            # reversed: the helper keeps the last HLS match, the first is the biggest
-            selected = _best_for_preset(list(reversed(transcodings)), "aac")
             best_audio = "m4a"
+            selected = _best_for_preset(
+                sorted(transcodings, key=_aac_bitrate_rank), "aac"
+            )
         if selected is None or not isinstance(selected.get("url"), str):
             return ExtractError(ErrorCode.FETCH_EMPTY)
 
