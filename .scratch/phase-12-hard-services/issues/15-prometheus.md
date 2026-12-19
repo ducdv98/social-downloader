@@ -6,12 +6,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done (2026-12-19)
 
-- [ ] Metric names and labels settled in an ADR, with label values kept low-cardinality (service key and error code, never URLs)
-- [ ] Counters updated by the request path without extra I/O
-- [ ] Works with several uvicorn workers (multiprocess mode or the chosen design)
-- [ ] Access to `/metrics` is restricted as the ADR decides
-- [ ] Tests read the endpoint after known requests
-- [ ] Tests are green, ruff and mypy are clean
-- [ ] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made
+- [x] Metric names and labels settled in an ADR, with label values kept low-cardinality (service key and error code, never URLs)
+- [x] Counters updated by the request path without extra I/O
+- [x] Works with several uvicorn workers (multiprocess mode or the chosen design)
+- [x] Access to `/metrics` is restricted as the ADR decides
+- [x] Tests read the endpoint after known requests
+- [x] Tests are green, ruff and mypy are clean
+- [x] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made

@@ -6,11 +6,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done (2026-12-19)
 
-- [ ] A pytest marker for live tests, off by default
-- [ ] One link per service already done, with a table to add to
-- [ ] A scheduled GitHub Actions job (and a manual trigger) that runs only the live tests and shows which service broke
-- [ ] README says how to run the live tests locally
-- [ ] Tests are green, ruff and mypy are clean
-- [ ] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made
+- [x] A pytest marker for live tests, off by default
+- [x] One link per service already done, with a table to add to
+- [x] A scheduled GitHub Actions job (and a manual trigger) that runs only the live tests and shows which service broke
+- [x] README says how to run the live tests locally
+- [x] Tests are green, ruff and mypy are clean
+- [x] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made

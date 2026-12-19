@@ -6,12 +6,12 @@
 
 **Blocked by:** 11, 04
 
-**Status:** ready-for-agent
+**Status:** done (2026-12-19)
 
-- [ ] Config, patterns and extractor following the ADR
-- [ ] Quality, codec and container selection through the decider; audio-only and mute modes
-- [ ] Chunked internal tunnel used for the streams
-- [ ] Errors for private, age-restricted, region-blocked and live videos match cobalt's codes
-- [ ] Tests with recorded responses for each outcome
-- [ ] Tests are green, ruff and mypy are clean
-- [ ] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made
+- [x] Config, patterns and extractor following the ADR
+- [x] Quality, codec and container selection through the decider; audio-only and mute modes
+- [x] Chunked internal tunnel used for the streams
+- [x] Errors for private, age-restricted, region-blocked and live videos match cobalt's codes
+- [x] Tests with recorded responses for each outcome
+- [x] Tests are green, ruff and mypy are clean
+- [x] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made

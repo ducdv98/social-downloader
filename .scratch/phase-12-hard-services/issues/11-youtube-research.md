@@ -6,9 +6,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done (2026-12-19)
 
-- [ ] Findings from primary sources: how each option gets stream URLs, signature and `n` parameter handling, client emulation, session and token needs, upkeep cost, licence
-- [ ] The comparison covers fit with our async httpx design and the chunked internal tunnel
-- [ ] An ADR records the decision and what it rules out
-- [ ] The roadmap item 12.4 notes the chosen approach
+- [x] Findings from primary sources: how each option gets stream URLs, signature and `n` parameter handling, client emulation, session and token needs, upkeep cost, licence
+- [x] The comparison covers fit with our async httpx design and the chunked internal tunnel
+- [x] An ADR records the decision and what it rules out
+- [x] The roadmap item 12.4 notes the chosen approach

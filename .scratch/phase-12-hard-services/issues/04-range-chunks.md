@@ -6,11 +6,11 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done (2026-12-19)
 
-- [ ] A per-service switch that makes the internal tunnel fetch in 8 MB chunks and join them into one stream
-- [ ] A failed chunk is retried; a repeated failure ends the stream with a clear error
-- [ ] A client disconnect cancels the chunk in flight
-- [ ] Local CDN tests check byte-exact output, the last short chunk, and a server that ignores `Range`
-- [ ] Tests are green, ruff and mypy are clean
-- [ ] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made
+- [x] A per-service switch that makes the internal tunnel fetch in 8 MB chunks and join them into one stream
+- [x] A failed chunk is retried; a repeated failure ends the stream with a clear error
+- [x] A client disconnect cancels the chunk in flight
+- [x] Local CDN tests check byte-exact output, the last short chunk, and a server that ignores `Range`
+- [x] Tests are green, ruff and mypy are clean
+- [x] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made

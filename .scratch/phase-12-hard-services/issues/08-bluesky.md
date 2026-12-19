@@ -6,10 +6,10 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done (2026-12-19)
 
-- [ ] Config, patterns, handle-to-DID resolution and the post fetch
-- [ ] Video via HLS; images as a picker; no media returns the right error
-- [ ] Tests with recorded responses for each post type
-- [ ] Tests are green, ruff and mypy are clean
-- [ ] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made
+- [x] Config, patterns, handle-to-DID resolution and the post fetch
+- [x] Video via HLS; images as a picker; no media returns the right error
+- [x] Tests with recorded responses for each post type
+- [x] Tests are green, ruff and mypy are clean
+- [x] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made

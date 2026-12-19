@@ -6,11 +6,11 @@
 
 **Blocked by:** 12
 
-**Status:** ready-for-agent
+**Status:** done (2026-12-19)
 
-- [ ] Subtitle selection by `subtitleLang`
-- [ ] Audio track language selection
-- [ ] Live and upcoming videos return the right error
-- [ ] Tests for each
-- [ ] Tests are green, ruff and mypy are clean
-- [ ] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made
+- [x] Subtitle selection by `subtitleLang`
+- [x] Audio track language selection
+- [x] Live and upcoming videos return the right error
+- [x] Tests for each
+- [x] Tests are green, ruff and mypy are clean
+- [x] The roadmap item is ticked, a PROGRESS entry is added, and an ADR is written if a real decision or a deviation from cobalt was made
