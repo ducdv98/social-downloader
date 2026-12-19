@@ -19,8 +19,14 @@ CHUNKED_SERVICES: Final = frozenset({"youtube", "vk"})
 CHUNK_SIZE: Final = 8_000_000  # cobalt: BigInt(8e6)
 
 HLS_MIME_TYPES: Final = frozenset(
-    {"application/vnd.apple.mpegurl", "audio/mpegurl", "application/x-mpegurl"}
+    {
+        "application/vnd.apple.mpegurl",
+        "audio/mpegurl",
+        "audio/x-mpegurl",
+        "application/x-mpegurl",
+    }
 )
+HLS_SIGNATURE: Final = b"#EXTM3U"
 
 # an attribute name starts after `:` or `,`, so `DATA-URI="..."` is not a URI
 _URI_ATTRIBUTE: Final = re.compile(r'(?<=[:,])URI="([^"]*)"')
@@ -33,6 +39,7 @@ class InternalStream:
     service: str
     headers: Mapping[str, str] = field(default_factory=dict)
     chunked: bool = False
+    source_index: int | None = None
 
 
 class OwnerClosed(Exception):

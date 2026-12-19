@@ -11,9 +11,9 @@ import asyncio
 import contextlib
 import re
 import socket
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 
 import anyio
@@ -28,6 +28,7 @@ from starlette.types import Receive, Scope, Send
 
 from social_downloader.domain.internal import (
     CHUNK_SIZE,
+    HLS_SIGNATURE,
     INTERNAL_ID_RE,
     InternalRegistry,
     InternalStream,
@@ -39,7 +40,8 @@ from social_downloader.domain.internal import (
     parse_range,
     rewrite_playlist,
 )
-from social_downloader.domain.tunnel import TunnelRecord
+from social_downloader.domain.tunnel import TransplantRequest, TunnelRecord
+from social_downloader.infra import metrics
 from social_downloader.infra.http import upstream_headers
 
 logger = structlog.get_logger()
@@ -55,6 +57,11 @@ _COPIED_HEADERS: Final = (
 )
 _PLAYLIST_TYPE: Final = "application/vnd.apple.mpegurl"
 _CONTENT_RANGE: Final = re.compile(r"bytes (\d+)-")
+_COMPLETE_CONTENT_RANGE: Final = re.compile(r"bytes ([0-9]+)-([0-9]+)/([0-9]+)")
+_STRONG_ETAG: Final = re.compile(r'"[\x21\x23-\x7e\x80-\xff]*"')
+_CHUNKS_BEFORE_TRANSPLANT: Final = 3
+
+type RefreshUrls = Callable[[TransplantRequest], Awaitable[tuple[str, ...] | None]]
 
 
 @dataclass(frozen=True)
@@ -66,6 +73,48 @@ class InternalInputs:
     subtitles_url: str | None
 
 
+@dataclass
+class _Transplant:
+    request: TransplantRequest
+    urls: tuple[str, ...]
+    refresh: RefreshUrls
+    generation: int = 0
+    validated_generation: int = 0
+    pending: asyncio.Task[bool] | None = None
+
+    async def renew(self, generation: int) -> bool:
+        if generation != self.generation:
+            return True
+        if self.pending is None:
+            self.pending = asyncio.create_task(self._renew())
+        return await asyncio.shield(self.pending)
+
+    async def _renew(self) -> bool:
+        try:
+            urls = await self.refresh(self.request)
+        except Exception as error:
+            logger.warning(
+                "internal_tunnel.transplant_failed", error=type(error).__name__
+            )
+            urls = None
+        if urls is None or len(urls) != len(self.urls):
+            metrics.TUNNEL_TRANSPLANTS.labels("failure").inc()
+            return False
+        self.urls = urls
+        self.generation += 1
+        self.pending = None
+        return True
+
+    def count_verified(self, generation: int) -> None:
+        if generation > self.validated_generation:
+            self.validated_generation = generation
+            metrics.TUNNEL_TRANSPLANTS.labels("success").inc()
+
+    def close(self) -> None:
+        if self.pending is not None:
+            self.pending.cancel()
+
+
 def _starts_at(response: httpx.Response, position: int) -> bool:
     """A 206 must start where we asked; a 200 is the whole file (we skip into it)."""
     if response.status_code != 206:
@@ -74,8 +123,49 @@ def _starts_at(response: httpx.Response, position: int) -> bool:
     return found is None or int(found.group(1)) == position
 
 
+def _strong_etag(response: httpx.Response) -> str | None:
+    etag = response.headers.get("etag", "")
+    return etag if _STRONG_ETAG.fullmatch(etag) else None
+
+
+def _matches_original(
+    response: httpx.Response, position: int, size: int, etag: str | None
+) -> bool:
+    content_range = _COMPLETE_CONTENT_RANGE.fullmatch(
+        response.headers.get("content-range", "")
+    )
+    if response.status_code != 206 or content_range is None:
+        return False
+    first, last, total = map(int, content_range.groups())
+    return first == position <= last < total == size and (
+        etag is None or response.headers.get("etag") == etag
+    )
+
+
 class ChunkedReadFailed(Exception):
     """A chunk kept failing, so the stream ends with an error."""
+
+
+class _PlaylistFound(Exception):
+    """The first upstream chunk must be served through the playlist rewriter."""
+
+
+async def _replay(first: bytes, rest: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    if first:
+        yield first
+    async for part in rest:
+        yield part
+
+
+async def _sniff_playlist(
+    raw: AsyncIterator[bytes],
+) -> tuple[bool, AsyncIterator[bytes]]:
+    prefix = bytearray()
+    async for part in raw:
+        prefix.extend(part)
+        if len(prefix) >= len(HLS_SIGNATURE) or not HLS_SIGNATURE.startswith(prefix):
+            break
+    return prefix.startswith(HLS_SIGNATURE), _replay(bytes(prefix), raw)
 
 
 def _retryable(response: httpx.Response) -> bool:
@@ -86,9 +176,12 @@ class _UpstreamStream(StreamingResponse):
     """A streaming response that closes its upstream answer when it ends."""
 
     def __init__(
-        self, upstream: httpx.Response, headers: dict[str, str], status_code: int
+        self,
+        upstream: httpx.Response,
+        body: AsyncIterator[bytes],
+        headers: dict[str, str],
     ) -> None:
-        super().__init__(upstream.aiter_raw(), status_code=status_code, headers=headers)
+        super().__init__(body, status_code=upstream.status_code, headers=headers)
         self.upstream = upstream
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -111,18 +204,26 @@ class _ChunkedStream(StreamingResponse):
         chunks: AsyncIterator[bytes],
         status_code: int,
         headers: dict[str, str],
+        cleanup: Callable[[], None] | None = None,
+        *,
+        upstream_chunks: AsyncIterator[bytes] | None = None,
     ) -> None:
         super().__init__(chunks, status_code=status_code, headers=headers)
-        self.chunks = chunks
+        self.chunks = upstream_chunks if upstream_chunks is not None else chunks
+        self.cleanup = cleanup
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
             await super().__call__(scope, receive, send)
         finally:
-            with anyio.CancelScope(shield=True):
-                aclose = getattr(self.chunks, "aclose", None)
-                if aclose is not None:
-                    await aclose()
+            try:
+                with anyio.CancelScope(shield=True):
+                    aclose = getattr(self.chunks, "aclose", None)
+                    if aclose is not None:
+                        await aclose()
+            finally:
+                if self.cleanup is not None:
+                    self.cleanup()
 
 
 class InternalTunnel:
@@ -133,6 +234,7 @@ class InternalTunnel:
         chunk_size: int = CHUNK_SIZE,
         retries: int = RETRIES,
         retry_delay: float = RETRY_DELAY_SECONDS,
+        refresh_urls: RefreshUrls | None = None,
     ) -> None:
         self.client = client
         self.registry = InternalRegistry()
@@ -141,6 +243,8 @@ class InternalTunnel:
         self.retries = retries
         self.retry_delay = retry_delay
         self._owner_count = 0
+        self._refresh_urls = refresh_urls
+        self._transplants: dict[str, _Transplant] = {}
 
     # --- the outer tunnel's side -----------------------------------------------------
 
@@ -169,13 +273,17 @@ class InternalTunnel:
         owner = f"{self._owner_count}"
         self.registry.begin(owner)
         chunked = is_chunked(record.service, is_hls=record.plan.is_hls)
+        transplant = self._new_transplant(record, tuple(urls))
+        if transplant is not None:
+            self._transplants[owner] = transplant
 
-        def add(url: str, *, chunk: bool) -> str:
+        def add(url: str, *, chunk: bool, index: int | None = None) -> str:
             stream = InternalStream(
                 url=url,
                 service=record.service,
                 headers=record.headers,
                 chunked=chunk,
+                source_index=index if transplant is not None else None,
             )
             stream_id = self.registry.add(stream, owner)
             assert stream_id is not None  # `begin` ran just above
@@ -183,7 +291,7 @@ class InternalTunnel:
 
         return InternalInputs(
             owner=owner,
-            urls=tuple(add(url, chunk=chunked) for url in urls),
+            urls=tuple(add(url, chunk=chunked, index=i) for i, url in enumerate(urls)),
             subtitles_url=add(subtitles_url, chunk=False)
             if subtitles_url is not None
             else None,
@@ -191,6 +299,39 @@ class InternalTunnel:
 
     def close(self, owner: str) -> None:
         self.registry.close(owner)
+        transplant = self._transplants.pop(owner, None)
+        if transplant is not None:
+            transplant.close()
+
+    def _new_transplant(
+        self, record: TunnelRecord, urls: tuple[str, ...]
+    ) -> _Transplant | None:
+        if (
+            record.service == "youtube"
+            and not record.plan.is_hls
+            and record.transplant is not None
+            and self._refresh_urls is not None
+        ):
+            return _Transplant(record.transplant, urls, self._refresh_urls)
+        return None
+
+    async def proxy_chunks(
+        self, record: TunnelRecord, range_header: str | None
+    ) -> Response | None:
+        transplant = self._new_transplant(record, record.plan.urls)
+        stream = InternalStream(
+            url=record.plan.urls[0],
+            service=record.service,
+            headers=record.headers,
+            chunked=True,
+            source_index=0 if transplant is not None else None,
+        )
+        return await self.chunked_response(
+            stream,
+            range_header,
+            transplant=transplant,
+            cleanup=transplant.close if transplant is not None else None,
+        )
 
     # --- the route ffmpeg calls ------------------------------------------------------
 
@@ -209,9 +350,17 @@ class InternalTunnel:
         stream, owner = entry
         range_header = request.headers.get("range")
         if stream.chunked:
-            response = await self.chunked_response(stream, range_header)
-            if response is not None:
-                return response
+            transplant = self._transplants.get(owner)
+            try:
+                response = await self.chunked_response(
+                    stream, range_header, transplant=transplant, sniff_playlist=True
+                )
+                if response is not None:
+                    return response
+            except _PlaylistFound:
+                range_header = None
+            if transplant is not None and stream.source_index is not None:
+                stream = replace(stream, url=transplant.urls[stream.source_index])
         return await self._generic(stream, owner, range_header)
 
     async def _open(
@@ -247,29 +396,62 @@ class InternalTunnel:
             await upstream.aclose()
             return Response(status_code=status)
 
-        if is_hls_response(upstream.headers.get("content-type"), str(upstream.url)):
-            return await self._playlist(stream, owner, upstream)
+        body: AsyncIterator[bytes]
+        playlist = is_hls_response(
+            upstream.headers.get("content-type"), str(upstream.url)
+        )
+        if playlist:
+            body = upstream.aiter_bytes()
+        else:
+            try:
+                playlist, body = await _sniff_playlist(upstream.aiter_raw())
+            except httpx.HTTPError:
+                await upstream.aclose()
+                return Response(status_code=502)
+            except BaseException:
+                with anyio.CancelScope(shield=True):
+                    await upstream.aclose()
+                raise
+
+        if playlist:
+            if status == 206:
+                await upstream.aclose()
+                upstream = await self._open(
+                    stream.url, upstream_headers(stream.headers, stream.service, None)
+                )
+                if upstream is None:
+                    return Response(status_code=502)
+                if upstream.status_code != 200:
+                    await upstream.aclose()
+                    return Response(status_code=502)
+                body = upstream.aiter_bytes()
+            return await self._playlist(stream, owner, upstream, body)
 
         copied = {
             name: upstream.headers[name]
             for name in _COPIED_HEADERS
             if name in upstream.headers
         }
-        return _UpstreamStream(upstream, copied, status)
+        return _UpstreamStream(upstream, body, copied)
 
     async def _playlist(
-        self, stream: InternalStream, owner: str, upstream: httpx.Response
+        self,
+        stream: InternalStream,
+        owner: str,
+        upstream: httpx.Response,
+        parts: AsyncIterator[bytes],
     ) -> Response:
         try:
             body = bytearray()
-            async for part in upstream.aiter_bytes():
+            async for part in parts:
                 body.extend(part)
                 if len(body) > MAX_PLAYLIST_BYTES:
                     return Response(status_code=502)
         except httpx.HTTPError:
             return Response(status_code=502)
         finally:
-            await upstream.aclose()
+            with anyio.CancelScope(shield=True):
+                await upstream.aclose()
 
         def make_url(url: str) -> str:
             child = InternalStream(
@@ -294,7 +476,7 @@ class InternalTunnel:
 
     async def _size(
         self, url: str, headers: dict[str, str]
-    ) -> tuple[int, str, str | None] | None:
+    ) -> tuple[int, str, str | None, str | None] | None:
         head = await self._open(url, headers, method="HEAD")
         if head is None:
             return None
@@ -302,19 +484,40 @@ class InternalTunnel:
             length = head.headers.get("content-length", "")
             if head.status_code != 200 or not length.isdigit() or int(length) <= 0:
                 return None
-            return int(length), str(head.url), head.headers.get("content-type")
+            return (
+                int(length),
+                str(head.url),
+                head.headers.get("content-type"),
+                _strong_etag(head),
+            )
         finally:
             await head.aclose()
 
     async def chunked_response(
-        self, stream: InternalStream, range_header: str | None
+        self,
+        stream: InternalStream,
+        range_header: str | None,
+        *,
+        transplant: _Transplant | None = None,
+        cleanup: Callable[[], None] | None = None,
+        sniff_playlist: bool = False,
     ) -> Response | None:
         """The file in `Range` chunks, or None when the size is unknown."""
         headers = upstream_headers(stream.headers, stream.service, None)
-        found = await self._size(stream.url, headers)
+        while True:
+            generation = 0
+            url = stream.url
+            if transplant is not None and stream.source_index is not None:
+                generation = transplant.generation
+                url = transplant.urls[stream.source_index]
+            found = await self._size(url, headers)
+            if transplant is None or generation == transplant.generation:
+                break
         if found is None:
             return None
-        size, url, content_type = found
+        size, url, content_type, etag = found
+        if is_hls_response(content_type, url):
+            return None
         wanted = parse_range(range_header, size)
         start, end = wanted if wanted is not None else (0, size - 1)
 
@@ -326,14 +529,43 @@ class InternalTunnel:
             response_headers["content-type"] = content_type
         if wanted is not None:
             response_headers["content-range"] = f"bytes {start}-{end}/{size}"
+        chunks = self._read_chunks(
+            url,
+            headers,
+            start,
+            end,
+            size=size,
+            etag=etag,
+            transplant=transplant,
+            source_index=stream.source_index,
+            generation=generation,
+            sniff_playlist=sniff_playlist,
+        )
+        body: AsyncIterator[bytes] = chunks
+        if sniff_playlist:
+            first = await anext(chunks, b"")
+            body = _replay(first, chunks)
         return _ChunkedStream(
-            self._read_chunks(url, headers, start, end),
+            body,
             206 if wanted is not None else 200,
             response_headers,
+            cleanup,
+            upstream_chunks=chunks,
         )
 
     async def _read_chunks(
-        self, url: str, headers: dict[str, str], start: int, end: int
+        self,
+        url: str,
+        headers: dict[str, str],
+        start: int,
+        end: int,
+        *,
+        size: int,
+        etag: str | None = None,
+        transplant: _Transplant | None = None,
+        source_index: int | None = None,
+        generation: int = 0,
+        sniff_playlist: bool = False,
     ) -> AsyncIterator[bytes]:
         """Bytes ``start``..``end`` (inclusive), one `Range` request per chunk.
 
@@ -343,11 +575,22 @@ class InternalTunnel:
         200 with the whole file: we skip what we already sent and stop at ``end``.
         """
         position = start
+        original_generation = generation
         failures = 0
+        good_chunks = 0
         while position <= end:
+            if (
+                transplant is not None
+                and source_index is not None
+                and generation != transplant.generation
+            ):
+                generation = transplant.generation
+                url = transplant.urls[source_index]
+                good_chunks = failures = 0
             before = position
             last = min(position + self.chunk_size - 1, end)
             response: httpx.Response | None = None
+            status = None
             try:
                 request = self.client.build_request(
                     "GET", url, headers={**headers, "range": f"bytes={position}-{last}"}
@@ -355,13 +598,32 @@ class InternalTunnel:
                 response = await self.client.send(
                     request, stream=True, follow_redirects=True
                 )
-                if response.status_code in (200, 206) and _starts_at(
-                    response, position
-                ):
+                status = response.status_code
+                if status in (200, 206):
+                    if transplant is not None and generation != original_generation:
+                        if not _matches_original(response, position, size, etag):
+                            metrics.TUNNEL_TRANSPLANTS.labels("failure").inc()
+                            raise ChunkedReadFailed(
+                                f"refreshed media changed at byte {position}"
+                            )
+                        transplant.count_verified(generation)
+                    if not _starts_at(response, position):
+                        raise httpx.RemoteProtocolError("Unexpected chunk offset")
+                    if etag is None and generation == original_generation:
+                        etag = _strong_etag(response)
                     ignored = response.status_code == 200
                     skip = position if ignored else 0
                     limit = end - position + 1 if ignored else last - position + 1
-                    async for part in response.aiter_raw():
+                    raw = response.aiter_raw()
+                    if sniff_playlist and position == start:
+                        if is_hls_response(
+                            response.headers.get("content-type"), str(response.url)
+                        ):
+                            raise _PlaylistFound
+                        has_signature, raw = await _sniff_playlist(raw)
+                        if has_signature:
+                            raise _PlaylistFound
+                    async for part in raw:
                         if skip:
                             cut = min(skip, len(part))
                             part, skip = part[cut:], skip - cut
@@ -379,8 +641,17 @@ class InternalTunnel:
                     with anyio.CancelScope(shield=True):
                         await response.aclose()
             if position > before:
+                if position > last:
+                    good_chunks += 1
                 failures = 0
                 continue
+            if status == 403 and transplant is not None:
+                if generation != transplant.generation:
+                    continue
+                if good_chunks >= _CHUNKS_BEFORE_TRANSPLANT:
+                    if await transplant.renew(generation):
+                        continue
+                    raise ChunkedReadFailed(f"no data at byte {position}")
             failures += 1
             if failures > self.retries:
                 logger.warning("internal_tunnel.chunk_failed", at=position, end=end)
@@ -409,10 +680,15 @@ async def serve_internal(
     chunk_size: int = CHUNK_SIZE,
     retries: int = RETRIES,
     retry_delay: float = RETRY_DELAY_SECONDS,
+    refresh_urls: RefreshUrls | None = None,
 ) -> AsyncIterator[InternalTunnel]:
     """Run the internal server on 127.0.0.1 and a free port while the block lasts."""
     tunnel = InternalTunnel(
-        client, chunk_size=chunk_size, retries=retries, retry_delay=retry_delay
+        client,
+        chunk_size=chunk_size,
+        retries=retries,
+        retry_delay=retry_delay,
+        refresh_urls=refresh_urls,
     )
     sock = _bind_localhost()
     tunnel.port = sock.getsockname()[1]

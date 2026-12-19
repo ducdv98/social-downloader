@@ -397,7 +397,9 @@ def test_no_free_slot_gives_503_with_retry_after() -> None:
 def test_no_free_slot_never_starts_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> None:
     started: list[Sequence[str]] = []
 
-    async def spy(args: Sequence[str], *, binary: str = FFMPEG_BINARY) -> FfmpegProcess:
+    async def spy(
+        args: Sequence[str], *, binary: str = FFMPEG_BINARY, priority: int | None = None
+    ) -> FfmpegProcess:
         started.append(args)
         raise AssertionError("ffmpeg must not start without a slot")
 

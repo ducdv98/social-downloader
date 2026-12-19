@@ -39,6 +39,7 @@ class HlsRendition:
     language: str | None
     uri: str | None
     default: bool
+    associated_language: str | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,7 @@ def parse_master(text: str, base_url: str) -> HlsMaster:
                     language=attrs.get("LANGUAGE"),
                     uri=urljoin(base_url, uri) if uri else None,
                     default=attrs.get("DEFAULT") == "YES",
+                    associated_language=attrs.get("ASSOC-LANGUAGE"),
                 )
             )
         elif pending is not None and line and not line.startswith("#"):

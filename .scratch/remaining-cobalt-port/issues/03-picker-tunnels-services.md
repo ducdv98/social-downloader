@@ -1,6 +1,6 @@
 # 03: Bluesky, Instagram and Snapchat pickers use tunnels
 
-Status: ready-for-agent
+Status: done (2026-12-19)
 
 **Mode:** [known pattern] Claude writes it, the owner reviews
 
@@ -14,8 +14,8 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] Bluesky images picker, Instagram carousel and Snapchat story picker return tunnel items where cobalt does
-- [ ] Instagram thumbnails come through a proxy tunnel that answers `Cross-Origin-Resource-Policy: cross-origin`
-- [ ] The ADR 0041 rows for these services are updated
-- [ ] Open question 92 is marked resolved in PROGRESS
-- [ ] Tests, ruff and mypy are green
+- [x] Bluesky images picker, Instagram carousel and Snapchat story picker return tunnel items where cobalt does
+- [x] Instagram thumbnails come through a proxy tunnel that answers `Cross-Origin-Resource-Policy: cross-origin`
+- [x] The ADR 0041 rows for these services are updated
+- [x] Open question 92 is marked resolved in PROGRESS
+- [x] Tests, ruff and mypy are green

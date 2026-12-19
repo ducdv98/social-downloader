@@ -1,6 +1,6 @@
 # 0005: Reject requests that need a tunnel until tunnels exist
 
-- **Status:** Accepted (temporary; remove in Phase 5)
+- **Status:** Superseded by [ADR 0041](0041-phase-12-services-deviations.md) and [ADR 0046](0046-env-gates-and-local-processing.md)
 - **Date:** 2026-11-30
 
 ## Context

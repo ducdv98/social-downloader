@@ -1,5 +1,6 @@
 import html
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -146,3 +147,28 @@ def test_metadata_as_an_object_and_a_null_is_live() -> None:
     result = _run(page)
     assert isinstance(result, ExtractResult)
     assert result.url.endswith("720.mp4")
+
+
+def test_video_page_works_after_an_empty_redirect() -> None:
+    video_id = "7204071410346"
+    url = VIDEO_URL.format(id=video_id)
+    page = (Path(__file__).parent / "fixtures" / "ok" / f"{video_id}.html").read_text(
+        encoding="utf-8"
+    )
+    redirected_url = f"{url}?redirected=1"
+    media_url = "https://media.example/full.mp4"
+    headers = {"accept": "application/json", "content-type": "application/json"}
+    with respx.mock() as router, TestClient(app) as client:
+        router.get(redirected_url).mock(return_value=httpx.Response(200, text=page))
+        router.get(url).mock(
+            side_effect=[
+                httpx.Response(200, text=page),
+                httpx.Response(302, headers={"location": redirected_url}),
+            ]
+        )
+        router.get(media_url).mock(return_value=httpx.Response(200, content=b"video"))
+
+        assert client.post("/", json={"url": url}, headers=headers).status_code == 200
+        result = client.post("/", json={"url": url}, headers=headers).json()
+        assert result["status"] == "tunnel", result
+        assert client.get(result["url"]).content == b"video"

@@ -166,8 +166,8 @@ class DailymotionExtractor:
         if best is None or best.width is None or best.height is None:
             return ExtractError(ErrorCode.FETCH_EMPTY)
 
-        # The master playlist lists subtitle tracks as renditions. cobalt ignores
-        # them; we hand the one the user asked for to ffmpeg as a subtitle input.
+        # Dailymotion's automatic captions may use ASSOC-LANGUAGE as their only
+        # language tag. Prefer LANGUAGE when the track supplies it.
         subtitles_url: str | None = None
         metadata = FileMetadata(title=media.title)
         if options.subtitle_lang:
@@ -178,7 +178,9 @@ class DailymotionExtractor:
                     if r.type == "SUBTITLES"
                     and r.group_id == best.subtitles_group
                     and r.uri
-                    and (r.language or "").lower().startswith(options.subtitle_lang)
+                    and (r.language or r.associated_language or "")
+                    .lower()
+                    .startswith(options.subtitle_lang)
                 ),
                 None,
             )

@@ -120,6 +120,7 @@ def render_spy(monkeypatch: pytest.MonkeyPatch) -> _RenderSpy:
         slots: FfmpegSlots,
         estimated_length: int | None = None,
         binary: str = FFMPEG_BINARY,
+        priority: int | None = None,
         cleanup: Callable[[], None] = lambda: None,
     ) -> Response:
         spy.calls.append((list(args), filename, binary))

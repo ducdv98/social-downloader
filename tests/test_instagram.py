@@ -9,8 +9,10 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from fastapi.testclient import TestClient
 from support import options
 
+from social_downloader.api.app import app
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractResult, MediaItem
 from social_downloader.extractors.instagram import (
@@ -44,9 +46,15 @@ MOBILE_PHOTO = {"image_versions2": {"candidates": [{"url": "https://cdn.ig/p.jpg
 MOBILE_CAROUSEL = {
     "carousel_media": [
         {
-            "image_versions2": {"candidates": [{"url": "https://cdn.ig/1.jpg"}]},
+            "image_versions2": {
+                "candidates": [
+                    {"url": "https://cdn.ig/1.jpg"},
+                    {"url": "https://cdn.ig/1-small.jpg"},
+                ]
+            },
             "video_versions": [
-                {"url": "https://cdn.ig/1.mp4", "width": 2, "height": 2}
+                {"url": "https://cdn.ig/1-small.mp4", "width": 320, "height": 240},
+                {"url": "https://cdn.ig/1.mp4", "width": 1280, "height": 720},
             ],
         },
         {"image_versions2": {"candidates": [{"url": "https://cdn.ig/2.jpg"}]}},
@@ -303,12 +311,62 @@ def test_the_bearer_token_is_tried_first_when_there_is_one(tmp_path: Path) -> No
     assert mobile.headers["authorization"] == "Bearer BEARER"
 
 
-def test_a_carousel_comes_back_as_a_picker() -> None:
+@pytest.mark.parametrize("always_proxy", [False, True])
+def test_a_carousel_comes_back_as_a_picker(always_proxy: bool) -> None:
     site = Site()
     site.mobile = MOBILE_CAROUSEL
-    result = _run(site)
-    assert isinstance(result, ExtractResult)
-    assert len(result.items) == 2
+    expected = [
+        ("video", "https://cdn.ig/1.mp4", "https://cdn.ig/1.jpg"),
+        ("photo", "https://cdn.ig/2.jpg", "https://cdn.ig/2.jpg"),
+    ]
+    with (
+        TestClient(app, headers={"accept": "application/json"}) as client,
+        respx.mock(assert_all_called=True) as router,
+    ):
+        router.get(url__startswith=OEMBED_URL).mock(side_effect=site.handler)
+        router.get(url__startswith=MEDIA_INFO_URL.format(id="111")).mock(
+            side_effect=site.handler
+        )
+        for _, _, image in expected:
+            router.get(image).respond(
+                200,
+                content=image.encode(),
+                headers={
+                    "content-type": "image/jpeg",
+                    "cross-origin-resource-policy": "same-origin",
+                },
+            )
+        if always_proxy:
+            video = expected[0][1]
+            router.get(video).respond(200, content=video.encode())
+
+        response = client.post(
+            "/",
+            json={
+                "url": POST_URL.format(id="Cabc123"),
+                "alwaysProxy": always_proxy,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "picker"
+        for item, (kind, media, image) in zip(
+            response.json()["picker"], expected, strict=True
+        ):
+            assert item["type"] == kind
+            assert item["thumb"].startswith("http://testserver/tunnel?")
+            thumbnail = client.get(item["thumb"])
+            assert thumbnail.status_code == 200
+            assert thumbnail.content == image.encode()
+            assert thumbnail.headers["content-type"] == "image/jpeg"
+            assert thumbnail.headers["cross-origin-resource-policy"] == "cross-origin"
+
+            if always_proxy:
+                assert item["url"].startswith("http://testserver/tunnel?")
+                download = client.get(item["url"])
+                assert download.status_code == 200
+                assert download.content == media.encode()
+            else:
+                assert item["url"] == media
 
 
 # --- when everything fails ---------------------------------------------------------

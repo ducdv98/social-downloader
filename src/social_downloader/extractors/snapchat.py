@@ -28,6 +28,10 @@ class _SnapId(BaseModel):
     value: str
 
 
+class _Timestamp(BaseModel):
+    value: int
+
+
 class _SnapUrls(BaseModel):
     mediaUrl: str  # noqa: N815
     mediaPreviewUrl: dict[str, str] | None = None  # noqa: N815
@@ -37,6 +41,7 @@ class _Snap(BaseModel):
     snapId: _SnapId | None = None  # noqa: N815
     snapMediaType: int  # noqa: N815
     snapUrls: _SnapUrls  # noqa: N815
+    timestampInSec: _Timestamp | None = None  # noqa: N815
 
 
 class _SnapList(BaseModel):
@@ -134,7 +139,9 @@ class SnapchatExtractor:
 
         highlights = data.props.pageProps.curatedHighlights
         if highlights:
-            items = tuple(self._picker_item(snap) for snap in highlights[0].snapList)
+            items = tuple(
+                self._picker_item(username, snap) for snap in highlights[0].snapList
+            )
             return ExtractResult(
                 url="",
                 filename=f"snapchat_{username}",
@@ -144,13 +151,24 @@ class SnapchatExtractor:
         return None
 
     @staticmethod
-    def _picker_item(snap: _Snap) -> MediaItem:
+    def _picker_item(username: str, snap: _Snap) -> MediaItem:
+        ext = "jpg" if snap.snapMediaType == 0 else "mp4"
+        filename = (
+            f"snapchat_{username}_{snap.timestampInSec.value}.{ext}"
+            if snap.timestampInSec is not None
+            else None
+        )
         if snap.snapMediaType == 0:
             return MediaItem(
-                type="photo", url=snap.snapUrls.mediaUrl, thumb=snap.snapUrls.mediaUrl
+                type="photo",
+                url=snap.snapUrls.mediaUrl,
+                thumb=snap.snapUrls.mediaUrl,
+                filename=filename,
             )
         preview = (snap.snapUrls.mediaPreviewUrl or {}).get("value")
-        return MediaItem(type="video", url=snap.snapUrls.mediaUrl, thumb=preview)
+        return MediaItem(
+            type="video", url=snap.snapUrls.mediaUrl, thumb=preview, filename=filename
+        )
 
     async def extract(
         self, params: dict[str, str], options: ExtractOptions

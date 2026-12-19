@@ -337,6 +337,7 @@ def remux_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
         slots: FfmpegSlots,
         internal: InternalTunnel,
         binary: str = FFMPEG_BINARY,
+        priority: int | None = None,
     ) -> Response:
         calls.append(record)
         return Response(status_code=200, content=b"remuxed")
@@ -376,6 +377,7 @@ def audio_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
         slots: FfmpegSlots,
         internal: InternalTunnel,
         binary: str = FFMPEG_BINARY,
+        priority: int | None = None,
     ) -> Response:
         calls.append(record)
         return Response(status_code=200, content=b"converted")
@@ -439,6 +441,7 @@ def gif_calls(monkeypatch: pytest.MonkeyPatch) -> list[TunnelRecord]:
         slots: FfmpegSlots,
         internal: InternalTunnel,
         binary: str = FFMPEG_BINARY,
+        priority: int | None = None,
     ) -> Response:
         calls.append(record)
         return Response(status_code=200, content=b"gif bytes")
@@ -556,6 +559,7 @@ def test_ffmpeg_routes_get_the_lifespan_slots(
         slots: FfmpegSlots,
         internal: InternalTunnel,
         binary: str = FFMPEG_BINARY,
+        priority: int | None = None,
     ) -> Response:
         seen.append(slots)
         return Response(status_code=200)
@@ -686,6 +690,7 @@ def test_ffmpeg_routes_get_the_binary_from_settings(
         slots: FfmpegSlots,
         internal: InternalTunnel,
         binary: str = "not passed by the route",
+        priority: int | None = None,
     ) -> Response:
         seen.append(binary)
         return Response(status_code=200)

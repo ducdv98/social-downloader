@@ -75,15 +75,7 @@ class BlueskyExtractor:
             url="",
             filename=f"{name}.jpg",
             audio_filename=f"{name}_audio",
-            items=tuple(
-                MediaItem(
-                    type="photo",
-                    url=str(image["fullsize"]),
-                    thumb=str(image["thumb"]) if image.get("thumb") else None,
-                )
-                for image in images
-                if image.get("fullsize")
-            ),
+            items=tuple(MediaItem(type="photo", url=url, thumb=url) for url in urls),
         )
 
     def _gif(self, external: object, name: str) -> ExtractResult | ExtractError:

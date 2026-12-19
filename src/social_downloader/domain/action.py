@@ -51,6 +51,7 @@ class LocalPlan:
     urls: tuple[str, ...]
     filename: str
     audio: AudioSettings | None = None
+    subtitles_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -70,7 +71,7 @@ class PickerEntry:
     url: str
     processing: PickerProcessing | None = None  # None means a direct link
     thumb: str | None = None  # a source URL; the resolver always proxies it
-    filename: str = ""  # names the item's tunnel; the stem also names its thumb
+    filename: str | None = None  # names the item's tunnel and its thumbnail stem
 
 
 @dataclass(frozen=True)
@@ -101,14 +102,14 @@ def _picker_entry(
                 type="photo",
                 url=item.url,
                 thumb=thumb,
-                filename=f"{stem}_{number}.jpg",
+                filename=item.filename or f"{stem}_{number}.jpg",
             )
         case "video":
             return PickerEntry(
                 type="video",
                 url=item.url,
                 thumb=thumb,
-                filename=f"{stem}_{number}.mp4",
+                filename=item.filename or f"{stem}_{number}.mp4",
             )
         case "gif":
             if convert_gif:
@@ -117,13 +118,13 @@ def _picker_entry(
                     url=item.url,
                     processing="gif",
                     thumb=thumb,
-                    filename=f"{stem}_{number}.gif",
+                    filename=item.filename or f"{stem}_{number}.gif",
                 )
             return PickerEntry(
                 type="video",
                 url=item.url,
                 thumb=thumb,
-                filename=f"{stem}_{number}.mp4",
+                filename=item.filename or f"{stem}_{number}.mp4",
             )
         case _:
             assert_never(item.type)
@@ -345,6 +346,7 @@ def apply_overrides(
             urls=plan.urls,
             audio=plan.audio,
             filename=plan.filename,
+            subtitles_url=plan.subtitles_url,
         )
 
     return plan

@@ -4,6 +4,7 @@ pytest loads this file by itself, before any test in this folder runs.
 """
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -21,7 +22,13 @@ SETTINGS_VARIABLES = (
     "DISABLED_SERVICES",
     "COOKIE_PATH",
     "DURATION_LIMIT",
+    "FORCE_LOCAL_PROCESSING",
+    "ENABLE_DEPRECATED_YOUTUBE_HLS",
+    "YOUTUBE_ALLOW_BETTER_AUDIO",
+    "PROCESSING_PRIORITY",
+    "FREEBIND_CIDR",
     "TUNNEL_LIFESPAN",
+    "ALLOW_LOOPBACK_MEDIA",
     "MAX_FFMPEG_PROCESSES",
     "FFMPEG_BINARY",
     "TUNNEL_HMAC_KEY",
@@ -44,7 +51,7 @@ SETTINGS_VARIABLES = (
 
 @pytest.fixture(autouse=True)
 def _clean_settings_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Start every test with none of our settings variables set.
+    """Reset settings before each test and allow loopback for local media fixtures.
 
     Without this, a variable exported in the developer's shell (or in CI) would
     change what Settings() returns, and a test could pass on one machine and
@@ -52,4 +59,16 @@ def _clean_settings_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[Non
     """
     for name in SETTINGS_VARIABLES:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ALLOW_LOOPBACK_MEDIA", "true")
     yield
+
+
+@pytest.fixture(autouse=True)
+def _clean_proxy_environment(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if Path(__file__).parent / "live" in request.path.parents:
+        return
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)

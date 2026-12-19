@@ -16,7 +16,7 @@ from social_downloader.domain.estimate import (
     audio_multiplier,
     estimate_length,
 )
-from social_downloader.domain.internal import InternalStream, is_chunked
+from social_downloader.domain.internal import is_chunked
 from social_downloader.domain.tunnel import TunnelRecord
 from social_downloader.infra.ffmpeg import (
     CHUNK_BYTES,
@@ -94,6 +94,7 @@ async def render(
     slots: FfmpegSlots,
     estimated_length: int | None = None,
     binary: str = FFMPEG_BINARY,
+    priority: int | None = None,
     cleanup: Callable[[], None] = lambda: None,
 ) -> Response:
     """Run ffmpeg. ``cleanup`` runs once, when the response ends or never starts.
@@ -110,7 +111,7 @@ async def render(
         if not acquired:
             return Response(status_code=503, headers={"retry-after": BUSY_RETRY_AFTER})
         try:
-            ffmpeg = await start_ffmpeg(args, binary=binary)
+            ffmpeg = await start_ffmpeg(args, binary=binary, priority=priority)
         except OSError:
             return Response(status_code=500)
 
@@ -155,13 +156,7 @@ async def proxy(
         and internal.accepts(record)
         and is_chunked(record.service, is_hls=record.plan.is_hls)
     ):
-        stream = InternalStream(
-            url=record.plan.urls[0],
-            service=record.service,
-            headers=record.headers,
-            chunked=True,
-        )
-        chunked = await internal.chunked_response(stream, range_header)
+        chunked = await internal.proxy_chunks(record, range_header)
         if chunked is not None:
             chunked.headers["content-disposition"] = content_disposition(
                 record.plan.filename
@@ -199,6 +194,7 @@ async def remux(
     slots: FfmpegSlots,
     internal: InternalTunnel,
     binary: str = FFMPEG_BINARY,
+    priority: int | None = None,
 ) -> Response:
     expected = {"merge": 2, "remux": 1, "mute": 1}.get(record.plan.processing)
     if expected is None or len(record.plan.urls) != expected:
@@ -228,6 +224,7 @@ async def remux(
         args,
         record.plan.filename,
         binary=binary,
+        priority=priority,
         estimated_length=estimated_length,
         slots=slots,
         cleanup=lambda: internal.close(inputs.owner),
@@ -241,6 +238,7 @@ async def convert_audio(
     slots: FfmpegSlots,
     internal: InternalTunnel,
     binary: str = FFMPEG_BINARY,
+    priority: int | None = None,
 ) -> Response:
     audio = record.plan.audio
 
@@ -266,6 +264,7 @@ async def convert_audio(
         args,
         record.plan.filename,
         binary=binary,
+        priority=priority,
         estimated_length=estimated_length,
         slots=slots,
         cleanup=lambda: internal.close(inputs.owner),
@@ -279,6 +278,7 @@ async def convert_gif(
     slots: FfmpegSlots,
     internal: InternalTunnel,
     binary: str = FFMPEG_BINARY,
+    priority: int | None = None,
 ) -> Response:
     if record.plan.processing != "gif" or len(record.plan.urls) != 1:
         return Response(status_code=500)
@@ -297,6 +297,7 @@ async def convert_gif(
         args,
         record.plan.filename,
         binary=binary,
+        priority=priority,
         estimated_length=estimated_length,
         slots=slots,
         cleanup=lambda: internal.close(inputs.owner),

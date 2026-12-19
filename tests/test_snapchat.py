@@ -2,9 +2,12 @@ import json
 from typing import Any
 
 import httpx
+import pytest
 import respx
+from fastapi.testclient import TestClient
 from support import run_extractor
 
+from social_downloader.api.app import app
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractResult, MediaItem
 from social_downloader.extractors.snapchat import (
@@ -23,12 +26,20 @@ def _spotlight_page(href: str = VIDEO) -> str:
 
 
 def _snap(
-    snap_id: str, kind: int, url: str, preview: str | None = None
+    snap_id: str,
+    kind: int,
+    url: str,
+    preview: str | None = None,
+    *,
+    timestamp: int | str | None = None,
 ) -> dict[str, Any]:
     urls: dict[str, Any] = {"mediaUrl": url}
     if preview:
         urls["mediaPreviewUrl"] = {"value": preview}
-    return {"snapId": {"value": snap_id}, "snapMediaType": kind, "snapUrls": urls}
+    snap = {"snapId": {"value": snap_id}, "snapMediaType": kind, "snapUrls": urls}
+    if timestamp is not None:
+        snap["timestampInSec"] = {"value": timestamp}
+    return snap
 
 
 def _story_page(
@@ -111,6 +122,71 @@ def test_profile_without_a_story_id_is_a_picker() -> None:
         ),
         MediaItem("video", VIDEO, "https://cf-st.sc-cdn.net/prev.jpg"),
     )
+
+
+@pytest.mark.parametrize("always_proxy", [False, True])
+def test_story_picker_tunnels_stream_the_photo_and_video_preview(
+    always_proxy: bool,
+) -> None:
+    photo = "https://cf-st.sc-cdn.net/p.jpg"
+    preview = "https://cf-st.sc-cdn.net/prev.jpg"
+    snaps = [
+        _snap(
+            "a",
+            0,
+            photo,
+            preview="https://cf-st.sc-cdn.net/small.jpg",
+            timestamp=1700020000,
+        ),
+        _snap("b", 1, VIDEO, preview=preview, timestamp="1700010000"),
+    ]
+    url = STORY_URL.format(username="bob")
+    with (
+        TestClient(app, headers={"accept": "application/json"}) as client,
+        respx.mock(assert_all_called=True) as router,
+    ):
+        router.get(url).respond(200, text=_story_page(wanted=None, snaps=snaps))
+        router.get(photo).respond(200, content=b"full photo")
+        router.get(preview).respond(200, content=b"video preview")
+        if always_proxy:
+            router.get(VIDEO).respond(200, content=b"full video")
+
+        response = client.post("/", json={"url": url, "alwaysProxy": always_proxy})
+        assert response.status_code == 200
+        assert response.json()["status"] == "picker"
+        expected = [
+            (
+                "photo",
+                photo,
+                b"full photo",
+                b"full photo",
+                "snapchat_bob_1700020000.jpg",
+            ),
+            (
+                "video",
+                VIDEO,
+                b"full video",
+                b"video preview",
+                "snapchat_bob_1700010000.mp4",
+            ),
+        ]
+        for item, (kind, media, full_bytes, thumb_bytes, filename) in zip(
+            response.json()["picker"], expected, strict=True
+        ):
+            assert item["type"] == kind
+            assert item["thumb"].startswith("http://testserver/tunnel?")
+            thumbnail = client.get(item["thumb"])
+            assert thumbnail.status_code == 200
+            assert thumbnail.content == thumb_bytes
+
+            if always_proxy:
+                assert item["url"].startswith("http://testserver/tunnel?")
+                download = client.get(item["url"])
+                assert download.status_code == 200
+                assert download.content == full_bytes
+                assert filename in download.headers["content-disposition"]
+            else:
+                assert item["url"] == media
 
 
 def test_short_link_is_resolved_first() -> None:

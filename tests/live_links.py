@@ -8,7 +8,7 @@ LIVE_LINKS: list[tuple[str, str, dict[str, str]]] = [
     ("dailymotion", "https://www.dailymotion.com/video/x8t1eho", {}),
     ("facebook", "https://web.facebook.com/watch/?v=883839773514682&ref=sharing", {}),
     ("instagram", "https://www.instagram.com/p/DFx6KVduFWy/", {}),
-    ("loom", "https://www.loom.com/share/d165fd054a294d8a8587807bcc50c885", {}),
+    ("loom", "https://www.loom.com/share/aa3d8b08bee74d05af5b42989e9f33e9", {}),
     ("newgrounds", "https://www.newgrounds.com/portal/view/938050", {}),
     ("ok", "https://ok.ru/video/7204071410346", {}),
     ("pinterest", "https://www.pinterest.com/pin/70437485604616/", {}),

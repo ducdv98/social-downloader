@@ -32,6 +32,8 @@ Option 1, behind a small seam:
   possibly fewer formats.
 - Streams are served through the chunked internal tunnel (`youtube` is in
   `CHUNKED_SERVICES`); the CDN headers are `SERVICE_HEADERS["youtube"]` (cobalt's).
+- [ADR 0048](0048-refresh-youtube-tunnel-urls.md) adds mid-stream URL refreshes
+  using the format IDs selected by the original extraction.
 - Subtitles: manual (not automatic) WebVTT tracks of the requested language.
 - Errors: yt-dlp's message is mapped to `youtube.login`, `content.video.age`,
   `content.video.private`, `content.video.region`, `content.video.unavailable`,
@@ -42,7 +44,6 @@ Option 1, behind a small seam:
 - The deprecated `youtubeHLS` option (cobalt is removing it) and the session-server
   PO-token flow: yt-dlp does its own client and token handling.
 - `music.youtube.com` forcing audio-only: the extractor only sees the video id.
-- cobalt's "transplant" (re-extract when an upstream URL expires mid-stream).
 
 ## Consequences
 - A new heavy dependency (`yt-dlp[default]`) and a JS runtime on the server for full

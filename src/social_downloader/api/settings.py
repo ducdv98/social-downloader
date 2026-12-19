@@ -1,6 +1,10 @@
+import re
+import sys
 from dataclasses import dataclass, field
+from os import environ
 from pathlib import Path
-from typing import Annotated, Final, Self
+from typing import Annotated, Final, Literal, Self
+from urllib.request import getproxies
 
 from pydantic import (
     AnyUrl,
@@ -33,6 +37,7 @@ from social_downloader.services.tunnel import TUNNEL_LIFESPAN_SECONDS
 API_PORT: Final = 9000
 API_LISTEN_ADDRESS: Final = "0.0.0.0"
 API_INSTANCE_COUNT: Final = 1
+_PLATFORM: Final = sys.platform
 
 
 @dataclass(frozen=True)
@@ -58,7 +63,13 @@ class Settings(BaseSettings):
     disabled_services: Annotated[frozenset[str], NoDecode] = frozenset()
     cookie_path: Path | None = None  # env: COOKIE_PATH
     duration_limit: int = DEFAULT_DURATION_LIMIT_SECONDS  # env: DURATION_LIMIT
+    force_local_processing: Literal["never", "session", "always"] = "never"
+    enable_deprecated_youtube_hls: Literal["never", "key", "always"] = "never"
+    youtube_allow_better_audio: bool = True
+    processing_priority: int | None = None
+    freebind_cidr: str | None = None  # env: FREEBIND_CIDR
     tunnel_lifespan: PositiveInt = TUNNEL_LIFESPAN_SECONDS
+    allow_loopback_media: bool = False  # env: ALLOW_LOOPBACK_MEDIA
     max_ffmpeg_processes: PositiveInt = MAX_FFMPEG_PROCESSES
     ffmpeg_binary: Annotated[str, StringConstraints(min_length=1)] = FFMPEG_BINARY
     rate_salt: SecretStr | None = None
@@ -82,6 +93,63 @@ class Settings(BaseSettings):
     jwt_expiry: PositiveInt = JWT_LIFETIME_SECONDS  # env: JWT_EXPIRY
     session_ratelimit_window: PositiveInt = SESSION_RATELIMIT_WINDOW_SECONDS
     session_ratelimit_max: PositiveInt = SESSION_RATELIMIT_MAX
+
+    @field_validator("force_local_processing", mode="before")
+    @classmethod
+    def _force_local_processing_mode(cls, value: object) -> object:
+        if value == "":
+            return "never"
+        if value not in ("never", "session", "always"):
+            raise ValueError("Invalid FORCE_LOCAL_PROCESSING")
+        return value
+
+    @field_validator("enable_deprecated_youtube_hls", mode="before")
+    @classmethod
+    def _youtube_hls_mode(cls, value: object) -> object:
+        if value == "":
+            return "never"
+        if value not in ("never", "key", "always"):
+            raise ValueError("Invalid ENABLE_DEPRECATED_YOUTUBE_HLS")
+        return value
+
+    @field_validator("youtube_allow_better_audio", mode="before")
+    @classmethod
+    def _youtube_better_audio_switch(cls, value: object) -> object:
+        return value != "0" if isinstance(value, str) else value
+
+    @field_validator("processing_priority", mode="before")
+    @classmethod
+    def _parse_processing_priority(cls, value: object) -> int | None:
+        if _PLATFORM == "win32" or value is None:
+            return None
+        # cobalt uses parseInt(): accept the leading integer, including hex.
+        raw = str(value).lstrip()
+        sign = -1 if raw.startswith("-") else 1
+        if raw.startswith(("+", "-")):
+            raw = raw[1:]
+        if raw.lower().startswith("0x"):
+            digits = re.match(r"[0-9a-fA-F]+", raw[2:])
+            base = 16
+        else:
+            digits = re.match(r"[0-9]+", raw)
+            base = 10
+        if digits is None:
+            return None
+        try:
+            return sign * int(digits[0], base)
+        except ValueError:
+            return None  # Python limits the length of decimal integer strings.
+
+    @model_validator(mode="after")
+    def _reject_freebind(self) -> Self:
+        if self.freebind_cidr is None:
+            return self
+        proxies = getproxies()  # HTTPX uses the same source for proxy addresses.
+        if environ.get("API_EXTERNAL_PROXY") or any(
+            proxies.get(scheme) for scheme in ("http", "https", "all")
+        ):
+            raise ValueError("FREEBIND_CIDR cannot be used with an outbound proxy")
+        raise ValueError("FREEBIND_CIDR is unsupported. Unset it to start the API.")
 
     @field_validator("duration_limit", mode="before")
     @classmethod
@@ -170,6 +238,7 @@ class Settings(BaseSettings):
         "cors_url",
         "api_redis_url",
         "cookie_path",
+        "freebind_cidr",
         mode="before",
     )
     @classmethod

@@ -13,6 +13,13 @@ uv sync                       # create .venv and install dependencies
 uv run pre-commit install     # enable git hooks (once per clone)
 ```
 
+### Outbound proxy
+
+Set `HTTP_PROXY` for HTTP destinations and `HTTPS_PROXY` for HTTPS destinations
+in the API process environment. Set `NO_PROXY` to a comma-separated list of hosts
+that should be reached directly. HTTPX reads these variables when the API starts.
+ffmpeg always connects directly to the internal tunnel on `127.0.0.1`.
+
 ## Checks
 
 ```sh

@@ -17,6 +17,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 
+import social_downloader.api.settings as settings_module
 from social_downloader.api.app import app, get_settings, lifespan
 from social_downloader.api.settings import (
     API_INSTANCE_COUNT,
@@ -46,6 +47,7 @@ def test_defaults_come_from_the_existing_constants() -> None:
     settings = Settings()
     assert settings.api_url is None
     assert settings.disabled_services == frozenset()
+    assert settings.freebind_cidr is None
     assert settings.tunnel_lifespan == TUNNEL_LIFESPAN_SECONDS
     assert settings.max_ffmpeg_processes == MAX_FFMPEG_PROCESSES
     assert settings.ffmpeg_binary == FFMPEG_BINARY
@@ -73,6 +75,64 @@ def test_default_values() -> None:
 
 def test_every_service_is_enabled_by_default() -> None:
     assert Settings().enabled_services == frozenset(SERVICES)
+
+
+def test_env_gate_defaults() -> None:
+    settings = Settings()
+    assert settings.force_local_processing == "never"
+    assert settings.enable_deprecated_youtube_hls == "never"
+    assert settings.youtube_allow_better_audio is True
+    assert settings.processing_priority is None
+
+
+@pytest.mark.parametrize(
+    ("name", "raw", "expected"),
+    [
+        ("FORCE_LOCAL_PROCESSING", "always", "always"),
+        ("FORCE_LOCAL_PROCESSING", "session", "session"),
+        ("FORCE_LOCAL_PROCESSING", "", "never"),
+        ("ENABLE_DEPRECATED_YOUTUBE_HLS", "key", "key"),
+        ("ENABLE_DEPRECATED_YOUTUBE_HLS", "always", "always"),
+        ("ENABLE_DEPRECATED_YOUTUBE_HLS", "", "never"),
+        ("YOUTUBE_ALLOW_BETTER_AUDIO", "0", False),
+        ("YOUTUBE_ALLOW_BETTER_AUDIO", "false", True),
+        ("YOUTUBE_ALLOW_BETTER_AUDIO", "", True),
+        ("PROCESSING_PRIORITY", "-5", -5),
+        ("PROCESSING_PRIORITY", "0", 0),
+        ("PROCESSING_PRIORITY", "  +7.5", 7),
+        ("PROCESSING_PRIORITY", "-0xA", -10),
+        ("PROCESSING_PRIORITY", "0x", None),
+        ("PROCESSING_PRIORITY", "", None),
+        ("PROCESSING_PRIORITY", "invalid", None),
+    ],
+)
+def test_env_gate_values(
+    monkeypatch: pytest.MonkeyPatch, name: str, raw: str, expected: object
+) -> None:
+    monkeypatch.setattr(settings_module, "_PLATFORM", "linux")
+    monkeypatch.setenv(name, raw)
+    assert getattr(Settings(), name.lower()) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "raw"),
+    [
+        ("FORCE_LOCAL_PROCESSING", "key"),
+        ("ENABLE_DEPRECATED_YOUTUBE_HLS", "session"),
+    ],
+)
+def test_invalid_env_gate(monkeypatch: pytest.MonkeyPatch, name: str, raw: str) -> None:
+    monkeypatch.setenv(name, raw)
+    with pytest.raises(ValidationError, match=f"Invalid {name}"):
+        Settings()
+
+
+def test_processing_priority_is_ignored_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings_module, "_PLATFORM", "win32")
+    monkeypatch.setenv("PROCESSING_PRIORITY", "5")
+    assert Settings().processing_priority is None
 
 
 # --- reading values ---------------------------------------------------------------
@@ -1007,6 +1067,41 @@ def test_a_bad_variable_stops_the_startup(monkeypatch: pytest.MonkeyPatch) -> No
     with pytest.raises(ValidationError, match="max_ffmpeg_processes"):
         with TestClient(app):
             pass
+
+
+@pytest.mark.parametrize(
+    ("proxy_variable", "message"),
+    [
+        ("HTTP_PROXY", "FREEBIND_CIDR.*outbound proxy"),
+        ("https_proxy", "FREEBIND_CIDR.*outbound proxy"),
+        ("ALL_PROXY", "FREEBIND_CIDR.*outbound proxy"),
+        ("API_EXTERNAL_PROXY", "FREEBIND_CIDR.*outbound proxy"),
+        (None, "FREEBIND_CIDR is unsupported"),
+    ],
+)
+def test_configured_freebind_stops_startup(
+    monkeypatch: pytest.MonkeyPatch, proxy_variable: str | None, message: str
+) -> None:
+    monkeypatch.delenv("REQUEST_METHOD", raising=False)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "API_EXTERNAL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setenv("NO_PROXY", "localhost")
+    if proxy_variable is not None:
+        monkeypatch.setenv(proxy_variable, "http://proxy.example.com:8080")
+    monkeypatch.setenv("FREEBIND_CIDR", "2001:db8:abcd::/64")
+    with pytest.raises(ValidationError, match=message):
+        with TestClient(app):
+            pass
+
+
+def test_empty_freebind_setting_allows_startup_with_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FREEBIND_CIDR", "")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.com:8080")
+    with TestClient(app):
+        assert app.state.settings.freebind_cidr is None
 
 
 # A separate app with the same lifespan, so test routes stay out of the real app.

@@ -1,5 +1,6 @@
 import asyncio
-from collections.abc import Mapping
+import os
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from importlib import metadata
 from typing import Annotated
@@ -24,6 +25,31 @@ from social_downloader.infra.http import (
 )
 
 # --- create_http_client ----------------------------------------------------------
+
+PROXY_VARIABLES = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+)
+
+
+@pytest.fixture(scope="module")
+def inherited_proxy_environment() -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as patch:
+        for name in PROXY_VARIABLES:
+            patch.setenv(name, "inherited")
+        yield
+
+
+@pytest.mark.usefixtures("inherited_proxy_environment")
+def test_offline_tests_clear_inherited_proxy_variables() -> None:
+    assert set(PROXY_VARIABLES).isdisjoint(os.environ)
+
 
 # (field, seconds). cobalt sets no timeout, so undici waits up to 300 s.
 # We fail fast instead: 5 s to connect, 10 s for every other phase.

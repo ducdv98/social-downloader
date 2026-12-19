@@ -177,6 +177,7 @@ def spies(monkeypatch: pytest.MonkeyPatch) -> _Spies:
         slots: FfmpegSlots,
         estimated_length: int | None = None,
         binary: str = FFMPEG_BINARY,
+        priority: int | None = None,
         cleanup: Callable[[], None] = lambda: None,
     ) -> Response:
         spies.renders.append(estimated_length)

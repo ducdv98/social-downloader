@@ -170,6 +170,9 @@ class YoutubeExtractor:
             return ExtractError(ErrorCode.FETCH_FAIL)
 
         formats = normalize_formats(info.get("formats") or [])
+        wanted = options.youtube_format_ids
+        if wanted is not None:
+            formats = [fmt for fmt in formats if fmt.itag in wanted]
         # Audio-only requests use the vp9 family (opus), like cobalt.
         codec = "vp9" if options.is_audio_only else options.youtube_codec
         selection = choose(
@@ -180,6 +183,13 @@ class YoutubeExtractor:
             dub_lang=options.youtube_dub_lang,
         )
         if selection is None:
+            return ExtractError(ErrorCode.YOUTUBE_NO_MATCHING_FORMAT)
+        format_ids = (
+            (selection.video.itag, selection.audio.itag)
+            if selection.video is not None
+            else (selection.audio.itag,)
+        )
+        if wanted is not None and format_ids != wanted:
             return ExtractError(ErrorCode.YOUTUBE_NO_MATCHING_FORMAT)
         if selection.audio.drm or (selection.video is not None and selection.video.drm):
             return ExtractError(ErrorCode.YOUTUBE_DRM)
@@ -194,6 +204,7 @@ class YoutubeExtractor:
                 url=selection.audio.url,
                 is_audio_only=True,
                 best_audio=family.best_audio,
+                youtube_format_ids=format_ids,
                 filename=f"youtube_{video_id}",
                 audio_filename=f"youtube_{video_id}_audio",
                 metadata=FileMetadata(title=title),
@@ -221,6 +232,7 @@ class YoutubeExtractor:
             url=video.url,
             audio_url=selection.audio.url,
             subtitles_url=subtitles[0] if subtitles else None,
+            youtube_format_ids=format_ids,
             filename=f"youtube_{video_id}.{extension}",
             audio_filename=f"youtube_{video_id}_audio",
             metadata=FileMetadata(

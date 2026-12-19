@@ -1,8 +1,10 @@
 from collections.abc import Mapping
 
+from social_downloader.domain.action import LocalPlan, TunnelPlan, decide
 from social_downloader.domain.duration import limit_in_minutes
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor, ExtractResult
+from social_downloader.domain.tunnel import TransplantRequest
 from social_downloader.domain.url import Extracted
 
 _SERVICE_CONTEXT_CODES = frozenset(
@@ -37,3 +39,25 @@ async def resolve(
         )
 
     return extracted_result
+
+
+async def refresh_tunnel_urls(
+    request: TransplantRequest, *, extractors: Mapping[str, Extractor]
+) -> tuple[str, ...] | None:
+    result = await resolve(request.extracted, request.options, extractors)
+    if isinstance(result, ExtractError):
+        return None
+    plan = decide(result, request.decision)
+    if (
+        isinstance(plan, TunnelPlan)
+        and not plan.is_hls
+        and request.source_index is None
+    ):
+        return plan.urls
+    if (
+        isinstance(plan, LocalPlan)
+        and request.source_index is not None
+        and len(plan.urls) == request.source_count
+    ):
+        return (plan.urls[request.source_index],)
+    return None

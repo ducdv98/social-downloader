@@ -1,6 +1,6 @@
 # 09: Env gates cobalt has and we lack
 
-Status: ready-for-agent
+Status: done (2026-12-19)
 
 **Mode:** [known pattern] Claude writes it, the owner reviews
 
@@ -12,8 +12,11 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] Four settings in `api.settings` with cobalt's names, defaults and validation errors
-- [ ] `FORCE_LOCAL_PROCESSING=always` makes a `disabled` request answer `local-processing` where cobalt would; `session` only for session-token requests
-- [ ] `youtubeHLS` and `youtubeBetterAudio` reach the YouTube extractor, or an ADR says yt-dlp makes them meaningless and they are ignored on purpose
-- [ ] `PROCESSING_PRIORITY` prefixes ffmpeg with `nice -n`
-- [ ] Parity table rows updated; tests, ruff and mypy are green
+- [x] Four settings in `api.settings` with cobalt's names, defaults and validation errors
+- [x] `FORCE_LOCAL_PROCESSING=always` makes a `disabled` request answer `local-processing` where cobalt would; `session` only for session-token requests
+- [x] `youtubeHLS` and `youtubeBetterAudio` reach the YouTube extractor, or an ADR says yt-dlp makes them meaningless and they are ignored on purpose
+- [x] `PROCESSING_PRIORITY` prefixes ffmpeg with `nice -n`
+- [x] Parity table rows updated; tests, ruff and mypy are green
+
+See [ADR 0046](../../../docs/adr/0046-env-gates-and-local-processing.md) for the
+YouTube compatibility settings and the local-processing response.

@@ -1,6 +1,6 @@
 # 04: Transplant for YouTube
 
-Status: ready-for-agent
+Status: done (2026-12-19)
 
 **Mode:** [new concept] full mentoring format, the owner writes the code (ADR 0036)
 
@@ -12,10 +12,10 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] The tunnel record keeps what is needed to re-run the YouTube extractor
-- [ ] A 403 after 3 good chunks triggers one re-extract; the stream continues from the current byte offset
-- [ ] Two parallel 403s cause one re-extract, not two
-- [ ] A URL count mismatch or a failed re-extract ends the stream as today
-- [ ] Test with a local CDN that answers 403 on a later `Range` request, then 206 on the new URL
-- [ ] `/metrics` counts transplants (success and failure)
-- [ ] ADR (0044) written; ADR 0042 and 0040 notes updated; tests, ruff and mypy are green
+- [x] The tunnel record keeps what is needed to re-run the YouTube extractor
+- [x] A 403 after 3 good chunks triggers one re-extract; the stream continues from the current byte offset
+- [x] Two parallel 403s cause one re-extract, not two
+- [x] A URL count mismatch or a failed re-extract ends the stream as today
+- [x] Test with a local CDN that answers 403 on a later `Range` request, then 206 on the new URL
+- [x] `/metrics` counts transplants (success and failure)
+- [x] ADR 0048 written using the next free number. ADRs 0042 and 0040 updated. Tests, ruff and mypy are green.

@@ -1,6 +1,6 @@
 # 10: Outbound proxy variables
 
-Status: ready-for-agent
+Status: done (2026-12-19)
 
 **Mode:** [known pattern] Claude writes it, the owner reviews
 
@@ -12,8 +12,8 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] A test starts a local fake proxy and shows a service request goes through it
-- [ ] A test shows the internal tunnel's `127.0.0.1` request does not
-- [ ] `NO_PROXY` hosts are skipped
-- [ ] README or the settings doc names the variables
-- [ ] Parity table row updated; tests, ruff and mypy are green
+- [x] A test starts a local fake proxy and shows a service request goes through it
+- [x] A test shows the internal tunnel's `127.0.0.1` request does not
+- [x] `NO_PROXY` hosts are skipped
+- [x] README or the settings doc names the variables
+- [x] Parity table row updated; tests, ruff and mypy are green

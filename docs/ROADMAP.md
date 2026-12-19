@@ -179,12 +179,14 @@ Take one batch per session (ADR 0036). Tick boxes as you go.
 
 - [x] 13.1 Parity table (`docs/cobalt-parity.md`)
 - [x] 13.2 Picker items as tunnels (2026-12-19, ADR 0008 superseded)
-- [ ] 13.3 Bluesky, Instagram and Snapchat pickers use tunnels
-- [ ] 13.4 Transplant for YouTube
-- [ ] 13.5 IPv6 freebind
-- [ ] 13.6 TLS cipher shuffling
-- [ ] 13.7 Private-address (SSRF) block
-- [ ] 13.8 Live checks for services never seen working
-- [ ] 13.9 Env gates: `FORCE_LOCAL_PROCESSING`, `ENABLE_DEPRECATED_YOUTUBE_HLS`, `YOUTUBE_ALLOW_BETTER_AUDIO`, `PROCESSING_PRIORITY`
-- [ ] 13.10 Outbound proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`)
+- [x] 13.3 Bluesky, Instagram and Snapchat pickers use tunnels
+- [x] 13.4 Transplant for YouTube (ADR 0048)
+- [x] 13.5 IPv6 freebind (source binding skipped, proxy conflict rejected at startup, ADR 0049)
+- [x] 13.6 TLS cipher shuffling (skipped by decision, ADR 0047)
+- [x] 13.7 Private-address (SSRF) block (ADR 0045)
+- [x] 13.8 Live checks from the current runner (2026-12-19)
+  - [ ] Owner-credential checks and YouTube format recording. Newgrounds and Snapchat also need a reachable network (ticket 08).
+  - [ ] Verify a Bilibili download through the chunk reader (ticket 08).
+- [x] 13.9 Env gates: `FORCE_LOCAL_PROCESSING`, `ENABLE_DEPRECATED_YOUTUBE_HLS`, `YOUTUBE_ALLOW_BETTER_AUDIO`, `PROCESSING_PRIORITY` (ADR 0046)
+- [x] 13.10 Outbound proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) and direct ffmpeg loopback (ADR 0044)
 

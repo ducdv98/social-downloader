@@ -6,6 +6,8 @@ is the production code, wired by FastAPI's dependencies and lifespan.
 """
 
 import json
+import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,13 @@ import respx
 from fastapi.testclient import TestClient
 
 from social_downloader.api.app import app, get_extractors
+from social_downloader.api.ratelimit import client_group
+from social_downloader.domain.extractor import ExtractResult, FileMetadata
+from social_downloader.domain.session import (
+    SESSION_IPV6_PREFIX,
+    generate_token,
+    new_jti,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "streamable"
 RECORDED: dict[str, Any] = json.loads((FIXTURES / "p9cln4.json").read_text())
@@ -129,10 +138,9 @@ def test_service_without_extractor(client: TestClient) -> None:
     assert response.json() == _error("service.unsupported")
 
 
-# --- Plans that still need Phase 6 (ADR 0005) -----------------------------------------
+# --- Local-processing responses (ADR 0046) ------------------------------------------
 
-# Plans that need ffmpeg (Phase 6) or local processing. alwaysProxy left this
-# list in Phase 5 item 4: a proxy plan is now a real tunnel (see below).
+# An explicit forced mode can yield a local proxy plan outside the response schema.
 TUNNEL_CASES = [
     pytest.param({"localProcessing": "forced"}, id="localProcessing forced"),
 ]
@@ -149,6 +157,181 @@ def test_tunnel_plan_is_rejected(
     assert response.status_code == 400
     assert response.json() == _error("service.tunnel_unsupported")
     assert route.called  # the extractor ran, then decide picked a tunnel
+
+
+@pytest.mark.parametrize(
+    ("gate", "auth", "mode", "local", "status"),
+    [
+        ("always", "none", "mute", "disabled", "local-processing"),
+        ("always", "none", "auto", "disabled", "redirect"),
+        ("session", "none", "mute", "disabled", "tunnel"),
+        ("session", "key", "mute", "disabled", "tunnel"),
+        ("session", "session", "mute", "disabled", "local-processing"),
+        ("never", "session", "mute", "disabled", "tunnel"),
+        ("never", "none", "mute", "preferred", "local-processing"),
+        ("always", "none", "auto", "forced", "error"),
+    ],
+)
+def test_force_local_processing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    gate: str,
+    auth: str,
+    mode: str,
+    local: str,
+    status: str,
+) -> None:
+    peer = "203.0.113.7"
+    headers = dict(JSON)
+    monkeypatch.setenv("FORCE_LOCAL_PROCESSING", gate)
+    if auth == "session":
+        secret = "0123456789abcdef-test-secret"
+        monkeypatch.setenv("JWT_SECRET", secret)
+        monkeypatch.setenv("TURNSTILE_SITEKEY", "test-sitekey")
+        monkeypatch.setenv("TURNSTILE_SECRET", "test-secret")
+        token = generate_token(
+            client_group(peer, ipv6_prefix=SESSION_IPV6_PREFIX),
+            secret=secret.encode(),
+            now=int(time.time()),
+            lifetime=120,
+            jti=new_jti(),
+        ).token
+        headers["authorization"] = f"Bearer {token}"
+    elif auth == "key":
+        key = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        keys_file = tmp_path / "keys.json"
+        keys_file.write_text(json.dumps({key: {}}), encoding="utf-8")
+        monkeypatch.setenv("API_KEY_URL", keys_file.as_uri())
+        headers["authorization"] = f"Api-Key {key}"
+
+    with TestClient(app, client=(peer, 50000)) as c, respx.mock as router:
+        router.get(API).respond(200, json=RECORDED)
+        response = c.post(
+            "/",
+            json={"url": LINK, "downloadMode": mode, "localProcessing": local},
+            headers=headers,
+        )
+        assert response.status_code == (400 if status == "error" else 200)
+        body = response.json()
+        assert body["status"] == status
+        if status == "local-processing":
+            assert len(body["tunnel"]) == 1
+            assert body == {
+                "status": "local-processing",
+                "type": "mute",
+                "service": "streamable",
+                "tunnel": body["tunnel"],
+                "output": {
+                    "type": "video/mp4",
+                    "filename": "streamable_p9cln4_1157x720_mute.mp4",
+                    "metadata": {"title": RECORDED["title"]},
+                },
+            }
+            router.get(FILES["mp4"]["url"]).respond(200, content=b"original media")
+            stream = c.get(body["tunnel"][0])
+            assert stream.status_code == 200
+            assert stream.content == b"original media"
+
+
+@pytest.mark.parametrize("disable_metadata", [False, True])
+def test_local_merge_lists_video_audio_then_subtitles(
+    client: TestClient, disable_metadata: bool
+) -> None:
+    sources = [
+        ("https://media.example/video.mp4", b"video bytes"),
+        ("https://media.example/audio.m4a", b"audio bytes"),
+        ("https://media.example/subtitles.vtt", b"subtitle bytes"),
+    ]
+    extractor = mock.Mock()
+    extractor.extract = mock.AsyncMock(
+        return_value=ExtractResult(
+            url=sources[0][0],
+            audio_url=sources[1][0],
+            subtitles_url=sources[2][0],
+            filename="test.mp4",
+            audio_filename="test_audio",
+            metadata=FileMetadata(title="Test video", sublanguage="en"),
+        )
+    )
+    app.dependency_overrides[get_extractors] = lambda: {"streamable": extractor}
+    try:
+        with respx.mock as router:
+            for url, data in sources:
+                router.get(url).respond(200, content=data)
+            response = _post(
+                client, localProcessing="preferred", disableMetadata=disable_metadata
+            )
+            assert response.status_code == 200
+            body = response.json()
+            assert body["status"] == "local-processing"
+            assert body["type"] == "merge"
+            output: dict[str, object] = {
+                "type": "video/mp4",
+                "filename": "test.mp4",
+                "subtitles": True,
+            }
+            if not disable_metadata:
+                output["metadata"] = {"title": "Test video", "sublanguage": "eng"}
+            assert body["output"] == output
+            assert len(body["tunnel"]) == len(sources)
+            for tunnel_url, (_, data) in zip(body["tunnel"], sources, strict=True):
+                stream = client.get(tunnel_url)
+                assert stream.status_code == 200
+                assert stream.content == data
+    finally:
+        app.dependency_overrides.pop(get_extractors)
+
+
+@pytest.mark.parametrize(
+    ("audio_format", "media_type"),
+    [("mp3", "audio/mpeg"), ("wav", "audio/wav"), ("opus", "audio/ogg")],
+)
+def test_local_audio_describes_the_requested_conversion(
+    client: TestClient, audio_format: str, media_type: str
+) -> None:
+    with respx.mock as router:
+        router.get(API).respond(200, json=RECORDED)
+        response = _post(
+            client,
+            localProcessing="preferred",
+            downloadMode="audio",
+            audioFormat=audio_format,
+            audioBitrate="128",
+        )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "local-processing"
+    assert body["type"] == "audio"
+    assert body["audio"] == {"copy": False, "format": audio_format, "bitrate": "128"}
+    assert body["output"]["type"] == media_type
+
+
+@pytest.mark.skipif(os.name == "nt", reason="cobalt skips nice on Windows")
+@pytest.mark.parametrize("priority", ["0", "5"])
+def test_processing_priority_wraps_a_tunnel_subprocess(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, priority: str
+) -> None:
+    # Report the actual argv received by the executable on the service's PATH.
+    nice = tmp_path / "nice"
+    nice.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+    nice.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FFMPEG_BINARY", "configured-ffmpeg")
+    monkeypatch.setenv("PROCESSING_PRIORITY", priority)
+
+    with TestClient(app) as c, respx.mock as router:
+        router.get(API).respond(200, json=RECORDED)
+        router.head(FILES["mp4"]["url"]).respond(200, headers={"content-length": "32"})
+        posted = _post(c, downloadMode="mute")
+        assert posted.status_code == 200
+        streamed = c.get(posted.json()["url"])
+    assert streamed.status_code == 200
+    assert streamed.text.splitlines()[:4] == [
+        "-n",
+        priority,
+        "configured-ffmpeg",
+        "-nostdin",
+    ]
 
 
 # --- Tunnels: POST / hands out a link, GET follows it (Phase 5, item 4) -------------

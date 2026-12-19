@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import os
 from asyncio.subprocess import DEVNULL, PIPE
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
@@ -52,10 +53,20 @@ async def _discard(stdout: asyncio.StreamReader) -> None:
 
 
 async def start_ffmpeg(
-    args: Sequence[str], *, binary: str = FFMPEG_BINARY
+    args: Sequence[str], *, binary: str = FFMPEG_BINARY, priority: int | None = None
 ) -> FfmpegProcess:
+    # ffmpeg reads the internal tunnel over loopback. The Python server applies
+    # the operator's proxy settings when it fetches the upstream media.
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name.lower() not in {"http_proxy", "https_proxy", "all_proxy"}
+    }
+    command = (binary, *BASE_ARGS, *args)
+    if priority is not None:
+        command = ("nice", "-n", str(priority), *command)
     process = await asyncio.create_subprocess_exec(
-        binary, *BASE_ARGS, *args, stdin=DEVNULL, stdout=PIPE, stderr=DEVNULL
+        *command, stdin=DEVNULL, stdout=PIPE, stderr=DEVNULL, env=env
     )
     if process.stdout is None:
         raise RuntimeError("Failed to start ffmpeg process with stdout pipe")

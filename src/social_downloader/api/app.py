@@ -6,6 +6,8 @@ import secrets
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from functools import partial
 from importlib import metadata
 from typing import Annotated, Any, Final, assert_never
 
@@ -20,6 +22,7 @@ from social_downloader.api import observe
 from social_downloader.api.cors import SettingsCorsMiddleware
 from social_downloader.api.errors import (
     ApiErrorCode,
+    critical_response,
     error_response,
     from_validation_error,
     rate_exceeded_response,
@@ -33,11 +36,15 @@ from social_downloader.api.ratelimit import (
 )
 from social_downloader.api.schemas import (
     ApiRequest,
+    AudioInfo,
     CobaltInfo,
     ErrorResponse,
+    FileMetadata,
     GitInfo,
     HealthResponse,
     InstanceInfoResponse,
+    LocalProcessingResponse,
+    OutputInfo,
     PickerItem,
     PickerResponse,
     RedirectResponse,
@@ -50,6 +57,7 @@ from social_downloader.api.settings import Settings
 from social_downloader.api.tunnel import convert_audio, convert_gif, proxy, remux
 from social_downloader.domain.action import (
     DecideOptions,
+    LocalPlan,
     PickerPlan,
     ProcessingType,
     RedirectPlan,
@@ -64,8 +72,9 @@ from social_downloader.domain.apikey import (
     services_for_key,
 )
 from social_downloader.domain.errors import ErrorCode, ExtractError
-from social_downloader.domain.extractor import ExtractOptions, Extractor
+from social_downloader.domain.extractor import ExtractOptions, Extractor, ExtractResult
 from social_downloader.domain.filename import split_extension
+from social_downloader.domain.language import convert_language_code
 from social_downloader.domain.ratelimit import (
     RateLimitStore,
     rate_key,
@@ -81,7 +90,11 @@ from social_downloader.domain.session import (
     new_jti,
 )
 from social_downloader.domain.store import Store
-from social_downloader.domain.tunnel import TunnelRecord, TunnelRejected
+from social_downloader.domain.tunnel import (
+    TransplantRequest,
+    TunnelRecord,
+    TunnelRejected,
+)
 from social_downloader.domain.url import SERVICES, Extracted, extract, normalize_url
 from social_downloader.extractors.registry import build_registry
 from social_downloader.infra import metrics
@@ -95,13 +108,14 @@ from social_downloader.infra.key_source import (
     load_keys,
     reload_keys_forever,
 )
+from social_downloader.infra.media_http import create_media_client
 from social_downloader.infra.memory_ratelimit import MemoryRateLimitStore
 from social_downloader.infra.memory_store import MemoryStore
 from social_downloader.infra.redis_client import connect_redis
 from social_downloader.infra.redis_ratelimit import RedisRateLimitStore
 from social_downloader.infra.redis_store import RedisStore
 from social_downloader.infra.turnstile import verify_turnstile
-from social_downloader.services.resolve import resolve
+from social_downloader.services.resolve import refresh_tunnel_urls, resolve
 from social_downloader.services.tunnel import (
     create_tunnel,
     has_valid_shape,
@@ -115,6 +129,18 @@ _MAX_BODY_BYTES = 1024
 _TUNNELED: Final[frozenset[ProcessingType]] = frozenset(
     {"proxy", "merge", "remux", "mute", "audio", "gif"}
 )
+# Output types from cobalt's mime 4.1.0 for the containers the port produces.
+_LOCAL_MEDIA_TYPES: Final[Mapping[str, str]] = {
+    "gif": "image/gif",
+    "m4a": "audio/mp4",
+    "mkv": "video/x-matroska",
+    "mp3": "audio/mpeg",
+    "mp4": "video/mp4",
+    "ogg": "audio/ogg",
+    "opus": "audio/ogg",
+    "wav": "audio/wav",
+    "webm": "video/webm",
+}
 
 TRUSTED_PROXIES: Final[tuple[str, ...]] = (
     "127.0.0.0/8",
@@ -241,9 +267,15 @@ def get_resolver(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Resolver:
     async def make_tunnel(
-        plan: TunnelPlan, *, service: str, headers: Mapping[str, str]
+        plan: TunnelPlan,
+        *,
+        service: str,
+        headers: Mapping[str, str],
+        transplant: TransplantRequest | None = None,
     ) -> str:
-        record = TunnelRecord(service=service, plan=plan, headers=headers)
+        record = TunnelRecord(
+            service=service, plan=plan, headers=headers, transplant=transplant
+        )
         url = await create_tunnel(
             record,
             store=store,
@@ -268,7 +300,7 @@ def get_resolver(
                     TunnelPlan(
                         processing=entry.processing,
                         urls=(entry.url,),
-                        filename=entry.filename,
+                        filename=entry.filename or "",
                     ),
                     service=service,
                     headers=headers,
@@ -277,7 +309,7 @@ def get_resolver(
             if entry.thumb is not None:
                 # Thumbnails are always proxied: some CDNs send
                 # Cross-Origin-Resource-Policy: same-origin (cobalt, instagram.js).
-                stem = split_extension(entry.filename)[0]
+                stem = split_extension(entry.filename or "")[0]
                 thumb = await make_tunnel(
                     TunnelPlan(
                         processing="proxy",
@@ -317,18 +349,35 @@ def get_resolver(
         if isinstance(result, ExtractError):
             return error_response(result.code, result.context)
 
-        plan = decide(
-            result,
-            DecideOptions(
-                convert_gif=request.convert_gif,
-                download_mode=request.download_mode,
-                audio_format=request.audio_format,
-                audio_bitrate=request.audio_bitrate,
-                always_proxy=request.always_proxy,
-                local_processing=request.local_processing,
-                filename_style=request.filename_style,
-            ),
+        local_processing = request.local_processing
+        if local_processing == "disabled" and (
+            settings.force_local_processing == "always"
+            or (
+                settings.force_local_processing == "session"
+                and request_session_token(http_request) is not None
+            )
+        ):
+            local_processing = "preferred"
+
+        decision = DecideOptions(
+            convert_gif=request.convert_gif,
+            download_mode=request.download_mode,
+            audio_format=request.audio_format,
+            audio_bitrate=request.audio_bitrate,
+            always_proxy=request.always_proxy,
+            local_processing=local_processing,
+            filename_style=request.filename_style,
         )
+        plan = decide(result, decision)
+        transplant = None
+        if extracted.service == "youtube":
+            transplant = TransplantRequest(
+                extracted=extracted,
+                options=replace(
+                    extract_options, youtube_format_ids=result.youtube_format_ids
+                ),
+                decision=decision,
+            )
 
         if isinstance(plan, RedirectPlan):
             return 200, RedirectResponse(url=plan.url, filename=plan.filename)
@@ -338,14 +387,81 @@ def get_resolver(
                 plan, service=extracted.service, headers=result.headers
             )
 
+        if isinstance(plan, LocalPlan) and plan.processing != "proxy":
+            stem, extension = split_extension(plan.filename)
+            media_type = _LOCAL_MEDIA_TYPES.get(extension.lower())
+            if media_type is None:
+                return critical_response()
+
+            urls = [
+                await make_tunnel(
+                    TunnelPlan(
+                        processing="proxy", urls=(source,), filename=plan.filename
+                    ),
+                    service=extracted.service,
+                    headers=result.headers,
+                    transplant=replace(
+                        transplant, source_index=index, source_count=len(plan.urls)
+                    )
+                    if transplant is not None
+                    else None,
+                )
+                for index, source in enumerate(plan.urls)
+            ]
+            if plan.subtitles_url is not None:
+                urls.append(
+                    await make_tunnel(
+                        TunnelPlan(
+                            processing="proxy",
+                            urls=(plan.subtitles_url,),
+                            filename=f"{stem}.vtt",
+                        ),
+                        service=f"{extracted.service}-subtitles",
+                        headers=result.headers,
+                    )
+                )
+            return 200, LocalProcessingResponse(
+                type=plan.processing,
+                service=extracted.service,
+                tunnel=urls,
+                output=OutputInfo(
+                    type=media_type,
+                    filename=plan.filename,
+                    metadata=None
+                    if request.disable_metadata
+                    else _local_metadata(result),
+                    subtitles=True if plan.subtitles_url is not None else None,
+                ),
+                audio=AudioInfo(
+                    copy=plan.audio.copy,
+                    format=plan.audio.format,
+                    bitrate=plan.audio.bitrate,
+                )
+                if plan.audio is not None
+                else None,
+            )
+
         if isinstance(plan, TunnelPlan) and plan.processing in _TUNNELED:
             url = await make_tunnel(
-                plan, service=extracted.service, headers=result.headers
+                plan,
+                service=extracted.service,
+                headers=result.headers,
+                transplant=transplant if not plan.is_hls else None,
             )
             return 200, TunnelResponse(url=url, filename=plan.filename)
         return error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
 
     return resolver
+
+
+def _local_metadata(result: ExtractResult) -> FileMetadata | None:
+    title = result.metadata.title
+    language = result.metadata.sublanguage
+    if language is not None and len(language) != 3:
+        language = convert_language_code(language)
+    if title is None and language is None:
+        return None
+    return FileMetadata(title=title, sublanguage=language)
 
 
 _VERSION = metadata.version("social-downloader")
@@ -360,7 +476,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         app.state.http_client = client
         cookies = CookieStore.load(settings.cookie_path)
         app.state.cookies = cookies
-        app.state.extractors = build_registry(client, cookies)
+        extractors = build_registry(client, cookies)
+        app.state.extractors = extractors
         if settings.api_redis_url is not None:
             redis = await stack.enter_async_context(
                 connect_redis(str(settings.api_redis_url))
@@ -378,8 +495,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             else secrets.token_bytes(HMAC_KEY_MIN_BYTES)
         )
         app.state.ffmpeg_slots = FfmpegSlots(settings.max_ffmpeg_processes)
+        media_client = await stack.enter_async_context(
+            create_media_client(allow_loopback=settings.allow_loopback_media)
+        )
         app.state.internal_tunnel = await stack.enter_async_context(
-            serve_internal(client)
+            serve_internal(
+                media_client,
+                refresh_urls=partial(refresh_tunnel_urls, extractors=extractors),
+            )
         )
         app.state.rate_salt = (
             settings.rate_salt.get_secret_value().encode()
@@ -639,7 +762,6 @@ async def create_session(
 
 async def _serve_tunnel(
     request: Request,
-    client: httpx.AsyncClient,
     store: Store,
     hmac_key: bytes,
     slots: FfmpegSlots,
@@ -656,6 +778,7 @@ async def _serve_tunnel(
     )
     if isinstance(result, TunnelRejected):
         return Response(status_code=result.status), "rejected"
+    client = internal.client
     processing = result.plan.processing
     match processing:
         case "proxy":
@@ -672,6 +795,7 @@ async def _serve_tunnel(
                 slots=slots,
                 internal=internal,
                 binary=settings.ffmpeg_binary,
+                priority=settings.processing_priority,
             )
         case "audio":
             response = await convert_audio(
@@ -680,6 +804,7 @@ async def _serve_tunnel(
                 slots=slots,
                 internal=internal,
                 binary=settings.ffmpeg_binary,
+                priority=settings.processing_priority,
             )
         case "gif":
             response = await convert_gif(
@@ -688,6 +813,7 @@ async def _serve_tunnel(
                 slots=slots,
                 internal=internal,
                 binary=settings.ffmpeg_binary,
+                priority=settings.processing_priority,
             )
         case _:
             assert_never(processing)
@@ -697,7 +823,6 @@ async def _serve_tunnel(
 @app.get("/tunnel")
 async def tunnel(
     request: Request,
-    client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
     store: Annotated[Store, Depends(get_tunnel_store)],
     hmac_key: Annotated[bytes, Depends(get_hmac_key)],
     slots: Annotated[FfmpegSlots, Depends(get_ffmpeg_slots)],
@@ -705,7 +830,7 @@ async def tunnel(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Response:
     response, stage = await _serve_tunnel(
-        request, client, store, hmac_key, slots, internal, settings
+        request, store, hmac_key, slots, internal, settings
     )
     observe.tunnel_answered(stage, response.status_code)
     return response

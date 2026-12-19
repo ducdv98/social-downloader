@@ -86,6 +86,7 @@ class OkExtractor:
             response = await self.client.get(
                 VIDEO_URL.format(id=video_id),
                 headers={"user-agent": GENERIC_USER_AGENT},
+                follow_redirects=True,
             )
         except httpx.HTTPError:
             return ExtractError(ErrorCode.FETCH_FAIL)

@@ -326,6 +326,39 @@ def test_a_playlist_is_found_by_its_file_name_when_the_type_is_wrong(rig: Rig) -
     assert "127.0.0.1" in response.text
 
 
+@pytest.mark.parametrize(
+    ("content_type", "signature"),
+    [
+        ("Audio/X-MPEGURL; charset=utf-8", b""),
+        ("application/octet-stream", b"#EXTM3U\n"),
+    ],
+)
+@pytest.mark.parametrize("service", ["tiktok", "youtube"])
+def test_extensionless_playlist_is_rewritten(
+    rig: Rig,
+    monkeypatch: pytest.MonkeyPatch,
+    content_type: str,
+    signature: bytes,
+    service: str,
+) -> None:
+    async def split_body(stream: _Bytes) -> AsyncIterator[bytes]:
+        yield stream.data[:3]
+        yield stream.data[3:]
+
+    monkeypatch.setattr(_Bytes, "__aiter__", split_body)
+    rig.cdn.files["/p/manifest"] = signature + b"#EXTINF:1,\ns.ts\n"
+    rig.cdn.files["/p/s.ts"] = b"segment"
+    rig.cdn.content_types["/p/manifest"] = content_type
+
+    manifest = asyncio.run(rig.get(rig.url("/p/manifest", service=service)))
+    assert manifest.status_code == 200
+    assert manifest.headers["content-type"] == "application/vnd.apple.mpegurl"
+    child = manifest.text.splitlines()[-1]
+    assert child.startswith("http://127.0.0.1:0/itunnel?")
+    segment = asyncio.run(rig.get(child.removeprefix("http://127.0.0.1:0")))
+    assert segment.content == b"segment"
+
+
 def test_a_playlist_that_points_at_a_local_file_gives_502(rig: Rig) -> None:
     rig.cdn.files["/p/index.m3u8"] = b"#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n"
     rig.cdn.content_types["/p/index.m3u8"] = "application/vnd.apple.mpegurl"
@@ -448,7 +481,7 @@ def test_a_chunk_that_keeps_failing_ends_the_stream_with_an_error(rig: Rig) -> N
 
     async def read() -> bytes:
         parts: list[bytes] = []
-        async for part in rig.tunnel._read_chunks(f"{CDN}/a.mp4", {}, 0, 24):
+        async for part in rig.tunnel._read_chunks(f"{CDN}/a.mp4", {}, 0, 24, size=25):
             parts.append(part)
         return b"".join(parts)
 
@@ -492,7 +525,7 @@ def test_a_client_that_leaves_cancels_the_chunk_in_flight() -> None:
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             tunnel = InternalTunnel(client, chunk_size=10, retries=0, retry_delay=0)
-            chunks = aiter(tunnel._read_chunks(f"{CDN}/a.mp4", {}, 0, 99))
+            chunks = aiter(tunnel._read_chunks(f"{CDN}/a.mp4", {}, 0, 99, size=100))
             assert await anext(chunks) == b"01234"
             await chunks.aclose()  # type: ignore[attr-defined]  # what the server does when the client disconnects
             return closed.is_set()
@@ -529,7 +562,9 @@ def test_a_206_that_starts_elsewhere_is_not_copied_into_the_output(rig: Rig) -> 
     rig.tunnel.client = httpx.AsyncClient(transport=httpx.MockTransport(wrong_offset))
 
     async def read() -> bytes:
-        parts = [p async for p in rig.tunnel._read_chunks(f"{CDN}/a", {}, 0, 24)]
+        parts = [
+            p async for p in rig.tunnel._read_chunks(f"{CDN}/a", {}, 0, 24, size=25)
+        ]
         return b"".join(parts)
 
     with pytest.raises(ChunkedReadFailed):
@@ -548,7 +583,7 @@ def test_leaving_while_a_block_is_sent_closes_the_upstream() -> None:
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             tunnel = InternalTunnel(client, chunk_size=10, retries=0, retry_delay=0)
             response = _ChunkedStream(
-                tunnel._read_chunks(f"{CDN}/a.mp4", {}, 0, 99), 200, {}
+                tunnel._read_chunks(f"{CDN}/a.mp4", {}, 0, 99, size=100), 200, {}
             )
             sent = asyncio.Event()
 

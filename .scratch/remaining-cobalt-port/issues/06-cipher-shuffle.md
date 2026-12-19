@@ -1,6 +1,6 @@
 # 06: TLS cipher shuffling
 
-Status: ready-for-agent
+Status: done (2026-12-19)
 
 **Mode:** [new concept] full mentoring format, the owner writes the code (ADR 0036)
 
@@ -12,7 +12,7 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] An ADR with the decision (do it or skip it, and why)
-- [ ] If done: the shared client is built with a shuffled list, reshuffled every 30 minutes without breaking open connections
-- [ ] If done: the shuffle never produces the original order twice in a row (like cobalt's `do ... while`)
-- [ ] Tests, ruff and mypy are green
+- [x] [ADR 0047](../../../docs/adr/0047-keep-default-tls-cipher-order.md) records the decision to skip cipher shuffling.
+- [x] If done: the shared client is built with a shuffled list, reshuffled every 30 minutes without breaking open connections. This criterion does not apply to the decision to skip.
+- [x] If done: the shuffle never produces the original order twice in a row (like cobalt's `do ... while`). This criterion does not apply to the decision to skip.
+- [x] Ruff lint, Ruff formatting, and strict mypy passed. The ticket changed only documentation, so there were no affected pytest files to run.

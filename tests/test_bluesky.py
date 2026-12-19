@@ -5,8 +5,10 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from fastapi.testclient import TestClient
 from support import options
 
+from social_downloader.api.app import app
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractResult, MediaItem
 from social_downloader.extractors.bluesky import API_URL, BlueskyExtractor
@@ -108,12 +110,49 @@ def test_several_images_are_a_picker() -> None:
     assert isinstance(result, ExtractResult)
     assert result.items == (
         MediaItem(
-            type="photo", url="https://cdn.bsky/1.jpg", thumb="https://cdn.bsky/1t.jpg"
+            type="photo", url="https://cdn.bsky/1.jpg", thumb="https://cdn.bsky/1.jpg"
         ),
         MediaItem(
-            type="photo", url="https://cdn.bsky/2.jpg", thumb="https://cdn.bsky/2t.jpg"
+            type="photo", url="https://cdn.bsky/2.jpg", thumb="https://cdn.bsky/2.jpg"
         ),
     )
+
+
+@pytest.mark.parametrize("always_proxy", [False, True])
+def test_images_picker_tunnels_stream_full_size_images(always_proxy: bool) -> None:
+    images = [IMAGE, IMAGE2]
+    embed = {"$type": "app.bsky.embed.images#view", "images": images}
+    with (
+        TestClient(app, headers={"accept": "application/json"}) as client,
+        respx.mock(assert_all_called=True) as router,
+    ):
+        router.get(url__startswith=API_URL).mock(return_value=_json(_thread(embed)))
+        for image in images:
+            url = image["fullsize"]
+            router.get(url).respond(200, content=url.encode())
+
+        response = client.post(
+            "/",
+            json={
+                "url": "https://bsky.app/profile/alice.bsky.social/post/3kabc",
+                "alwaysProxy": always_proxy,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "picker"
+        for item, image in zip(response.json()["picker"], images, strict=True):
+            assert item["type"] == "photo"
+            url = image["fullsize"]
+            tunnel_links = [item["thumb"]]
+            if always_proxy:
+                tunnel_links.append(item["url"])
+            else:
+                assert item["url"] == url
+            for link in tunnel_links:
+                assert link.startswith("http://testserver/tunnel?")
+                download = client.get(link)
+                assert download.status_code == 200
+                assert download.content == url.encode()
 
 
 def test_a_tenor_gif_is_a_photo_without_resize_parameters() -> None:

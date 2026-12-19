@@ -4,6 +4,7 @@ from importlib import metadata
 from typing import Final
 
 import httpx
+from httpx._utils import get_environment_proxies
 
 HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 GENERIC_USER_AGENT: Final = (
@@ -48,9 +49,29 @@ def upstream_headers(
     return headers
 
 
-def create_http_client() -> httpx.AsyncClient:
+def outbound_proxy_routes() -> dict[str, str | None]:
+    routes = get_environment_proxies()
+    if routes.get("http://") is not None:
+        routes.setdefault("https://", routes["http://"])
+    return routes
+
+
+def create_http_client(
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    mounts: Mapping[str, httpx.AsyncBaseTransport | None] | None = None,
+) -> httpx.AsyncClient:
     cookies_jar = CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
-    return httpx.AsyncClient(timeout=HTTP_TIMEOUT, cookies=cookies_jar)
+    if transport is None:
+        transport = httpx.AsyncHTTPTransport()
+        proxy_mounts = {
+            pattern: None if proxy is None else httpx.AsyncHTTPTransport(proxy=proxy)
+            for pattern, proxy in outbound_proxy_routes().items()
+        }
+        mounts = {**proxy_mounts, **(mounts or {})}
+    return httpx.AsyncClient(
+        timeout=HTTP_TIMEOUT, cookies=cookies_jar, transport=transport, mounts=mounts
+    )
 
 
 async def probe_length(

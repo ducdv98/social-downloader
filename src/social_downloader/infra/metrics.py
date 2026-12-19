@@ -60,6 +60,12 @@ TUNNEL_ANSWERS: Final = Counter(
     ["processing", "status"],
     namespace=NAMESPACE,
 )
+TUNNEL_TRANSPLANTS: Final = Counter(
+    "tunnel_transplants_total",
+    "YouTube media URL refreshes, by outcome.",
+    ["outcome"],
+    namespace=NAMESPACE,
+)
 
 
 def is_multiprocess() -> bool:

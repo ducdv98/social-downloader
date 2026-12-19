@@ -27,7 +27,7 @@ twitter, vimeo, vk, youtube. **None missing.**
 | Twitter: guest token and GraphQL | deviates: syndication only (ADR 0010) |
 | YouTube: `youtubei.js` client emulation | deviates: yt-dlp as a library (ADR 0042) |
 | Other 19 services | match; differences are listed in ADR 0041 |
-| Real-world proof of each service | missing (ticket 08) |
+| Real-world proof of each service | 15 passed and 6 blocked on 2026-12-19. Dailymotion subtitles were verified through downloads. The Bilibili chunk reader download remains unverified because the successful sample used a probe-only override. Ticket 08 remains open for that download, owner-credential checks, and two public services. |
 
 ## Action decider (`processing/match-action.js`)
 
@@ -37,11 +37,11 @@ twitter, vimeo, vk, youtube. **None missing.**
 | Per-service redirect, proxy, merge and remux rules | match (extractors report delivery hints, ADR 0006) |
 | Audio rules (`best`, `bestAudio`, `audioIgnore`, HLS and Vimeo re-encode) | match |
 | `alwaysProxy` turns redirect into proxy | match |
-| `localProcessing` `preferred` and `forced` | match (response type only; no client processing) |
-| `FORCE_LOCAL_PROCESSING` env (`always`, `session`) | missing (ticket 09) |
+| `localProcessing` `preferred` and `forced` | match for conversions. Forced proxy plans return `error.api.service.tunnel_unsupported` (ADR 0046). |
+| `FORCE_LOCAL_PROCESSING` env (`always`, `session`) | match for eligible conversions (ADR 0046, ticket 09) |
 | Filename styles and attributes (`create-filename.js`) | match (ADR 0037) |
 | Subtitle language code conversion | match |
-| Picker items, thumbnails, audio and GIFs use tunnels | match (ticket 02; Bluesky, Instagram and Snapchat extractors still send direct thumbnails and items: ticket 03) |
+| Picker thumbnails, audio, converted GIFs and `alwaysProxy` items use tunnels | match (tickets 02 and 03). Bluesky uses full-size images for thumbnails, Instagram carousel thumbnails answer `Cross-Origin-Resource-Policy: cross-origin`, and Snapchat uses full photos and video previews for thumbnails. |
 
 ## Tunnels and media
 
@@ -53,10 +53,10 @@ twitter, vimeo, vk, youtube. **None missing.**
 | ffmpeg merge, remux, mute, audio, gif; output on a pipe | match (ADR 0013) |
 | Estimated content length | match; tiny deviation (open question 45) |
 | Internal tunnel, headers, 8 MB Range chunks, HLS rewrite | match (ADR 0040) |
-| Transplant (YouTube re-extract after a 403) | missing (ticket 04) |
-| `PROCESSING_PRIORITY` (`nice` for ffmpeg) | missing (ticket 09) |
+| Transplant (YouTube re-extract after a 403) | matches mid-stream recovery. Initial HEAD uses regular retries (ADR 0048). |
+| `PROCESSING_PRIORITY` (`nice` for ffmpeg) | match (ticket 09) |
 | Concurrency cap on ffmpeg | deviates: added by us (ADR 0017) |
-| Private-address (SSRF) block | not in cobalt; ours to add (ticket 07) |
+| Private-address (SSRF) block | Python hardening for tunnel media, redirects, and length probes (ADR 0045, ticket 07). |
 
 ## Ops and security
 
@@ -68,12 +68,12 @@ twitter, vimeo, vk, youtube. **None missing.**
 | `DURATION_LIMIT` | match (ADR 0038) |
 | CORS, exposed headers | match (ADR 0024) |
 | Cluster of workers sharing a port | deviates: uvicorn supervisor (ADR 0028) |
-| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (and deprecated `API_EXTERNAL_PROXY`) | unverified: httpx reads these variables by default; nothing tests it, and the internal tunnel on 127.0.0.1 may be sent through the proxy (ticket 10) |
-| `FREEBIND_CIDR` (random IPv6 source; cobalt refuses it together with a proxy) | missing (ticket 05) |
-| TLS cipher shuffle every 30 minutes | missing (ticket 06) |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (and deprecated `API_EXTERNAL_PROXY`) | HTTPX routing verified. Configure both schemes for a shared proxy. ffmpeg connects directly to the internal tunnel. Deprecated alias unsupported (ADR 0044, ticket 10) |
+| `FREEBIND_CIDR` (random IPv6 source) | Binding skipped. Startup rejects `FREEBIND_CIDR`, with a specific error if an outbound proxy is configured (ADR 0049, ticket 05). |
+| TLS cipher shuffle every 30 minutes | skipped (ADR 0047). HTTPX keeps its default TLS cipher order. |
 | Per-service user agents | match |
-| `ENABLE_DEPRECATED_YOUTUBE_HLS` (`never`, `key`, `always`) and `youtubeHLS` | missing: the request field is accepted, nothing reads it (ticket 09) |
-| `YOUTUBE_ALLOW_BETTER_AUDIO` and `youtubeBetterAudio` | missing: same (ticket 09) |
+| `ENABLE_DEPRECATED_YOUTUBE_HLS` (`never`, `key`, `always`) and `youtubeHLS` | compatibility inputs. yt-dlp supplies the formats (ADR 0046). |
+| `YOUTUBE_ALLOW_BETTER_AUDIO` and `youtubeBetterAudio` | compatibility inputs. The port already selects the best eligible audio yt-dlp returns (ADR 0046). |
 | `CUSTOM_INNERTUBE_CLIENT`, `YOUTUBE_SESSION_*`, `YOUTUBE_PLAYER_ID`, `SUPPORTED_CLIENTS` | not applicable: yt-dlp replaces the client emulation (ADR 0042) |
 | `SO_REUSEPORT` | not applicable (ADR 0028) |
 | Metrics, health, structured logs | ours: cobalt has none (ADR 0022, 0023, 0043) |

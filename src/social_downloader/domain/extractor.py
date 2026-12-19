@@ -26,6 +26,7 @@ class ExtractOptions:
     youtube_codec: YoutubeVideoCodec = "h264"
     youtube_container: YoutubeVideoContainer = "auto"
     youtube_dub_lang: str | None = None
+    youtube_format_ids: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class MediaItem:
     type: MediaType
     url: str
     thumb: str | None = None
+    filename: str | None = None
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,7 @@ class ExtractResult:
     items: tuple[MediaItem, ...] = ()
     headers: Mapping[str, str] = field(default_factory=dict)
     filename_attributes: FilenameAttributes | None = None
+    youtube_format_ids: tuple[str, ...] | None = None
 
 
 class Extractor(Protocol):

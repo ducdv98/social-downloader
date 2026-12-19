@@ -42,10 +42,9 @@ cobalt solves this with a second Express app on `127.0.0.1:<random port>`
   the CDN; we don't. `remux_args`, `audio_args` and `gif_args` lost their `headers`
   parameter, and a header with CR or LF is refused in `InternalTunnel.open`.
 - **Retry.** A 403, a 5xx or a network error is tried again up to twice (0.25 s
-  apart). cobalt retries a 403 only through its "transplant" (re-running the
-  extractor for a fresh URL after three good chunks); we have no transplant yet,
-  so this is a plain retry, and a 5xx is included because chunked CDNs use 503 as
-  throttling.
+  apart). On YouTube, a 403 after three good chunks triggers re-extraction for a
+  fresh URL. See [ADR 0048](0048-refresh-youtube-tunnel-urls.md) for this
+  mid-stream recovery. The ordinary retry covers 503 throttling.
 - **HLS.** A response is a playlist when its content type is an HLS mime type or the
   path ends in `.m3u8` (cobalt trusts the name only for Bluesky). The playlist is
   read (4 MiB cap), every bare URI line and every `URI="..."` attribute is resolved

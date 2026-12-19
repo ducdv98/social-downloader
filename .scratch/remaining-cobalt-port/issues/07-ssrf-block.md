@@ -1,6 +1,6 @@
 # 07: Block private addresses (our hardening, not cobalt)
 
-Status: ready-for-agent
+Status: done (2026-12-19)
 
 **Mode:** [known pattern] Claude writes it, the owner reviews
 
@@ -12,9 +12,9 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] Table tests for IPv4, IPv6, mapped IPv4 in IPv6, link-local, loopback and public addresses
-- [ ] A tunnel to a URL that resolves to 10.x, 169.254.x or ::1 is refused; a public one works
-- [ ] A redirect from a public URL to a private one is refused too
-- [ ] The loopback switch is on in the test suite and off by default
-- [ ] ADR (0045) written; open question 99 is resolved
-- [ ] Tests, ruff and mypy are green
+- [x] Table tests for IPv4, IPv6, mapped IPv4 in IPv6, link-local, loopback and public addresses
+- [x] A tunnel to a URL that resolves to 10.x, 169.254.x or ::1 is refused; a public one works
+- [x] A redirect from a public URL to a private one is refused too
+- [x] The loopback switch is on in the test suite and off by default
+- [x] ADR (0045) written; open question 99 is resolved
+- [x] Tests, ruff and mypy are green

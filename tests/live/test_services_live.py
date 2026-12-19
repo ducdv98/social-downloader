@@ -31,9 +31,8 @@ BLOCKED = {
     "youtube": {"error.api.youtube.login"},  # "confirm you're not a bot": needs cookies
     "reddit": {"error.api.fetch.fail"},  # needs an OAuth entry in the cookie file
     "newgrounds": {"error.api.fetch.empty"},  # "NG Guard" challenge for datacenter IPs
-    "instagram": {"error.api.content.post.private", "error.api.fetch.empty"},
+    "instagram": {"error.api.fetch.empty"},  # anonymous datacenter request
     "snapchat": {"error.api.fetch.fail"},  # 403 for datacenter IPs
-    "loom": {"error.api.fetch.empty"},  # answers 204 to datacenter IPs
     "twitter": {"error.api.fetch.empty"},  # GraphQL and syndication refuse us (stale?)
 }
 
