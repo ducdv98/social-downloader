@@ -23,6 +23,7 @@ VIDEOS: list[dict[str, object]] = [
 
 def _page(
     *,
+    as_object: bool = False,
     provider: str = "UPLOADED_ODKL",
     duration: float = 60,
     live: bool = False,
@@ -38,7 +39,10 @@ def _page(
     }
     if compilation:
         metadata["compilationTitle"] = compilation
-    data_options = {"flashvars": {"metadata": json.dumps(metadata)}}
+    # The current ok.ru sends the metadata as an object, older pages as a string.
+    data_options = {
+        "flashvars": {"metadata": metadata if as_object else json.dumps(metadata)}
+    }
     escaped = html.escape(json.dumps(data_options), quote=True)
     return f'<div data-module="OKVideo" id="x" data-options="{escaped}" data-y="1">'
 
@@ -135,3 +139,10 @@ def test_too_long_answers_with_the_limit_in_minutes() -> None:
         "status": "error",
         "error": {"code": "error.api.content.too_long", "context": {"limit": 180}},
     }
+
+
+def test_metadata_as_an_object_and_a_null_is_live() -> None:
+    page = _page(as_object=True).replace('"is_live": false', '"is_live": null')
+    result = _run(page)
+    assert isinstance(result, ExtractResult)
+    assert result.url.endswith("720.mp4")

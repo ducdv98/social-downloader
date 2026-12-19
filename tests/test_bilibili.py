@@ -189,3 +189,23 @@ def test_tv_without_video_is_empty() -> None:
         )
         result = run_extractor(BilibiliExtractor, {"tvId": "123"})
     assert result == ExtractError(ErrorCode.FETCH_EMPTY)
+
+
+def test_the_cookie_from_a_redirect_is_sent_to_the_next_hop() -> None:
+    # bilibili.com -> www.bilibili.com sets a cookie; the page needs it.
+    with respx.mock(assert_all_called=True) as router:
+        router.get(VIDEO_URL.format(id="BV1")).mock(
+            return_value=httpx.Response(
+                301,
+                headers={
+                    "location": "https://www.bilibili.com/video/BV1/",
+                    "set-cookie": "buvid3=abc; Path=/; Domain=.bilibili.com",
+                },
+            )
+        )
+        second = router.get("https://www.bilibili.com/video/BV1/").mock(
+            return_value=httpx.Response(200, text=_page())
+        )
+        result = run_extractor(BilibiliExtractor, {"comId": "BV1"})
+    assert isinstance(result, ExtractResult)
+    assert second.calls[0].request.headers["cookie"] == "buvid3=abc"

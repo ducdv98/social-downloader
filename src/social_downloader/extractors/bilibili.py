@@ -17,6 +17,7 @@ TV_URL: Final = (
     "&tf=0&spm_id=bstar-web.ugc-video-detail.0.0&from_spm_id=&aid={id}"
 )
 
+_MAX_REDIRECTS: Final = 5
 _PLAYINFO_START: Final = "<script>window.__playinfo__="
 _PLAYINFO_END: Final = "</script>"
 # Bilibili serves the page with its metadata only to link-preview bots.
@@ -90,11 +91,8 @@ class BilibiliExtractor:
     ) -> ExtractResult | ExtractError:
         url = VIDEO_URL.format(id=video_id)
         try:
-            response = await self.client.get(
-                url,
-                params={"p": part_id} if part_id else None,
-                headers={"user-agent": _USER_AGENT},
-                follow_redirects=True,
+            response = await self._get_with_redirect_cookies(
+                url, {"p": part_id} if part_id else None
             )
         except httpx.HTTPError:
             return ExtractError(ErrorCode.FETCH_FAIL)
@@ -127,6 +125,31 @@ class BilibiliExtractor:
             filename=f"{base}_{video.width}x{video.height}.mp4",
             audio_filename=f"{base}_audio",
         )
+
+    async def _get_with_redirect_cookies(
+        self, url: str, params: dict[str, str] | None
+    ) -> httpx.Response:
+        """GET that follows redirects and sends the cookies they set to the next hop.
+
+        bilibili.com redirects to www.bilibili.com and sets a cookie on the way; without
+        it the page has no play info. Our client never stores cookies (ADR 0007), so the
+        cookies live only inside this one request.
+        """
+        cookies: dict[str, str] = {}
+        response = await self.client.get(
+            url, params=params, headers={"user-agent": _USER_AGENT}
+        )
+        for _ in range(_MAX_REDIRECTS):
+            if not response.is_redirect or response.next_request is None:
+                break
+            for header in response.headers.get_list("set-cookie"):
+                name, _, rest = header.partition("=")
+                cookies[name.strip()] = rest.partition(";")[0]
+            headers = {"user-agent": _USER_AGENT}
+            if cookies:
+                headers["cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+            response = await self.client.get(response.next_request.url, headers=headers)
+        return response
 
     async def _tv(
         self, video_id: str, options: ExtractOptions

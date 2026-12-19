@@ -42,8 +42,8 @@ class _Video(BaseModel):
 
 class _Movie(BaseModel):
     title: str
-    duration: float = 0
-    is_live: bool = False
+    duration: float | None = 0
+    is_live: bool | None = None
 
 
 class _Author(BaseModel):
@@ -64,7 +64,11 @@ def _parse_metadata(page: str) -> _Metadata | None:
         return None
     try:
         options = json.loads(html_lib.unescape(found.group(1)))
-        return _Metadata.model_validate(json.loads(options["flashvars"]["metadata"]))
+        metadata = options["flashvars"]["metadata"]
+        # Older pages hold the metadata as a JSON string, current ones as an object.
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata)
+        return _Metadata.model_validate(metadata)
     except (ValueError, KeyError, TypeError, ValidationError):
         return None
 
@@ -95,7 +99,7 @@ class OkExtractor:
             return ExtractError(ErrorCode.LINK_UNSUPPORTED)
         if data.movie.is_live:
             return ExtractError(ErrorCode.CONTENT_VIDEO_LIVE)
-        if is_too_long(data.movie.duration, options.duration_limit):
+        if is_too_long(data.movie.duration or 0, options.duration_limit):
             return ExtractError(ErrorCode.CONTENT_TOO_LONG)
 
         videos = [v for v in data.videos if not v.disallowed]

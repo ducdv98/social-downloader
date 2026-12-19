@@ -12,6 +12,7 @@ GENERIC_USER_AGENT: Final = (
 )
 
 SERVICE_HEADERS: Final[Mapping[str, Mapping[str, str]]] = {
+    "bilibili": {"referer": "https://www.bilibili.com/"},
     "tiktok": {"referer": "https://www.tiktok.com/"},
 }
 

@@ -231,7 +231,10 @@ def test_app_user_agent_is_not_browser_like() -> None:
 
 
 def test_service_headers_table() -> None:
-    assert SERVICE_HEADERS == {"tiktok": {"referer": "https://www.tiktok.com/"}}
+    assert SERVICE_HEADERS == {
+        "bilibili": {"referer": "https://www.bilibili.com/"},
+        "tiktok": {"referer": "https://www.tiktok.com/"},
+    }
 
 
 def test_upstream_headers_for_tiktok() -> None:
