@@ -9,6 +9,7 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import httpx
 import pytest
@@ -327,55 +328,83 @@ TIKTOK_PHOTO_HTML = (
 ).read_text(encoding="utf-8")
 
 
-def _tiktok_photo_picker() -> dict[str, Any]:
+def _tiktok_photo_urls() -> list[str]:
     start = '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
     raw = TIKTOK_PHOTO_HTML.split(start, 1)[1].split("</script>", 1)[0]
     detail = json.loads(raw)["__DEFAULT_SCOPE__"]["webapp.video-detail"]
     images = detail["itemInfo"]["itemStruct"]["imagePost"]["images"]
-    urls = [
+    return [
         next(url for url in image["imageURL"]["urlList"] if ".jpeg?" in url)
         for image in images
     ]
-    # ADR 0008: no `audio` key (and this page has no audio anyway)
-    return {"status": "picker", "picker": [{"type": "photo", "url": u} for u in urls]}
 
 
-# (request options, expected HTTP status, expected JSON or None for the picker)
+TUNNEL_PREFIX = "http://testserver/tunnel?"
+
+
+def _assert_picker(
+    client: TestClient,
+    response: httpx.Response,
+    expected: list[tuple[str, str | None]],
+) -> None:
+    """Check a picker answer: (type, direct URL or None for a tunnel) per item.
+
+    Every tunnel link must be answered by GET /tunnel's probe (p=1), and every
+    item has a thumbnail that is a tunnel (ADR 0008 is superseded).
+    """
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "picker"
+    assert [(i["type"], i["url"]) for i in body["picker"]] == [
+        (t, u if u is not None else mock.ANY) for t, u in expected
+    ]
+    for item, (_, direct) in zip(body["picker"], expected, strict=True):
+        links = [item["thumb"]] + ([item["url"]] if direct is None else [])
+        for link in links:
+            assert link.startswith(TUNNEL_PREFIX)
+            assert client.get(link + "&p=1").status_code == 200
+
+
+def _direct_or_tunnel(
+    urls: list[str], *, proxied: bool
+) -> list[tuple[str, str | None]]:
+    return [("photo", None if proxied else u) for u in urls]
+
+
+# (request options, whether the photos are tunnels)
 TIKTOK_PHOTO_CASES = [
     # cobalt's test "images" expects a picker
-    pytest.param({}, 200, None, id="defaults"),
-    pytest.param({"tiktokFullAudio": True}, 200, None, id="tiktokFullAudio"),
-    pytest.param({"audioFormat": "best"}, 200, None, id="audioFormat best"),
-    pytest.param({"localProcessing": "forced"}, 200, None, id="forced is ignored"),
-    pytest.param(
-        {"alwaysProxy": True},
-        400,
-        _error("service.tunnel_unsupported"),
-        id="alwaysProxy needs proxy tunnels",
-    ),
-    pytest.param(
-        {"downloadMode": "audio"},
-        400,
-        _error("fetch.empty"),
-        id="audio mode: no audio url on this page (3e-1)",
-    ),
+    pytest.param({}, False, id="defaults"),
+    pytest.param({"tiktokFullAudio": True}, False, id="tiktokFullAudio"),
+    pytest.param({"audioFormat": "best"}, False, id="audioFormat best"),
+    pytest.param({"localProcessing": "forced"}, False, id="forced is ignored"),
+    pytest.param({"alwaysProxy": True}, True, id="alwaysProxy makes tunnels"),
 ]
 
 
-@pytest.mark.parametrize(("options", "status", "expected"), TIKTOK_PHOTO_CASES)
+@pytest.mark.parametrize(("options", "proxied"), TIKTOK_PHOTO_CASES)
 def test_tiktok_photo_post_gives_a_picker(
-    client: TestClient,
-    options: dict[str, object],
-    status: int,
-    expected: dict[str, Any] | None,
+    client: TestClient, options: dict[str, object], proxied: bool
 ) -> None:
     with respx.mock(assert_all_called=True) as router:
         router.get(TIKTOK_PHOTO_PAGE).mock(
             return_value=httpx.Response(200, text=TIKTOK_PHOTO_HTML)
         )
         response = _post(client, url=TIKTOK_PHOTO_LINK, **options)
-    assert response.status_code == status
-    assert response.json() == (_tiktok_photo_picker() if expected is None else expected)
+    _assert_picker(
+        client, response, _direct_or_tunnel(_tiktok_photo_urls(), proxied=proxied)
+    )
+
+
+def test_tiktok_photo_post_in_audio_mode_has_no_audio_url(client: TestClient) -> None:
+    # 3e-1: this page has no audio url, so there is nothing to download.
+    with respx.mock(assert_all_called=True) as router:
+        router.get(TIKTOK_PHOTO_PAGE).mock(
+            return_value=httpx.Response(200, text=TIKTOK_PHOTO_HTML)
+        )
+        response = _post(client, url=TIKTOK_PHOTO_LINK, downloadMode="audio")
+    assert response.status_code == 400
+    assert response.json() == _error("fetch.empty")
 
 
 # --- Twitter: end to end on the recorded syndication answers (4c) ----------------
@@ -507,47 +536,49 @@ MIXED_LINK = "https://x.com/sky_mj26/status/1807756010712428565"
 MIXED_ID = "1807756010712428565"
 
 
-def _mixed_picker() -> dict[str, Any]:
-    # ADR 0008 until Phase 5: no thumb, and both GIFs are sent as their mp4.
+def _mixed_expected(
+    *, convert_gif: bool, proxied: bool
+) -> list[tuple[str, str | None]]:
+    # The recording holds a video, a photo and two animated GIFs, in this order.
     data = json.loads((TWITTER_FIXTURES / f"syndication-{MIXED_ID}.json").read_bytes())
     photo: str = data["mediaDetails"][1]["media_url_https"]
-    return {
-        "status": "picker",
-        "picker": [
-            {"type": "video", "url": _recorded_mp4(MIXED_ID, 0, 950000)},
-            {"type": "photo", "url": f"{photo}?name=4096x4096"},
-            {"type": "video", "url": _recorded_mp4(MIXED_ID, 2, 0)},
-            {"type": "video", "url": _recorded_mp4(MIXED_ID, 3, 0)},
-        ],
-    }
+    items: list[tuple[str, str | None]] = [
+        ("video", _recorded_mp4(MIXED_ID, 0, 950000)),
+        ("photo", f"{photo}?name=4096x4096"),
+        ("gif" if convert_gif else "video", _recorded_mp4(MIXED_ID, 2, 0)),
+        ("gif" if convert_gif else "video", _recorded_mp4(MIXED_ID, 3, 0)),
+    ]
+    if proxied:
+        # alwaysProxy tunnels photos and videos; a GIF to convert is a tunnel anyway.
+        return [(t, None) for t, _ in items]
+    # A GIF to convert is a gif tunnel; everything else stays a direct link.
+    return [(t, None if t == "gif" else u) for t, u in items]
 
 
-# (request options, expected HTTP status, expected JSON or None for the picker)
+# (request options, convertGif, alwaysProxy)
 TWITTER_PICKER_CASES = [
     # cobalt's test "mixed media (image + gif)" expects a picker
-    pytest.param({}, 200, None, id="defaults"),
-    pytest.param({"convertGif": False}, 200, None, id="convertGif off"),
-    pytest.param({"downloadMode": "audio"}, 200, None, id="picker beats audio"),
-    pytest.param({"localProcessing": "forced"}, 200, None, id="forced is ignored"),
-    pytest.param(
-        {"alwaysProxy": True},
-        400,
-        _error("service.tunnel_unsupported"),
-        id="alwaysProxy needs proxy tunnels",
-    ),
+    pytest.param({}, True, False, id="defaults"),
+    pytest.param({"convertGif": False}, False, False, id="convertGif off"),
+    pytest.param({"downloadMode": "audio"}, True, False, id="picker beats audio"),
+    pytest.param({"localProcessing": "forced"}, True, False, id="forced is ignored"),
+    pytest.param({"alwaysProxy": True}, True, True, id="alwaysProxy makes tunnels"),
 ]
 
 
-@pytest.mark.parametrize(("options", "status", "expected"), TWITTER_PICKER_CASES)
+@pytest.mark.parametrize(("options", "convert_gif", "proxied"), TWITTER_PICKER_CASES)
 def test_twitter_several_items_give_a_picker(
     client: TestClient,
     options: dict[str, object],
-    status: int,
-    expected: dict[str, Any] | None,
+    convert_gif: bool,
+    proxied: bool,
 ) -> None:
     response = _post_tweet(client, MIXED_LINK, MIXED_ID, **options)
-    assert response.status_code == status
-    assert response.json() == (_mixed_picker() if expected is None else expected)
+    _assert_picker(
+        client,
+        response,
+        _mixed_expected(convert_gif=convert_gif, proxied=proxied),
+    )
 
 
 def test_twitter_photo_index_on_several_gives_a_tunnel(client: TestClient) -> None:
@@ -559,8 +590,7 @@ def test_twitter_photo_index_on_several_gives_a_tunnel(client: TestClient) -> No
 
 def test_twitter_out_of_range_index_gives_a_picker(client: TestClient) -> None:
     response = _post_tweet(client, f"{MIXED_LINK}/video/9", MIXED_ID)
-    assert response.status_code == 200
-    assert response.json() == _mixed_picker()
+    _assert_picker(client, response, _mixed_expected(convert_gif=True, proxied=False))
 
 
 def test_twitter_no_media(client: TestClient) -> None:
@@ -572,3 +602,30 @@ def test_twitter_no_media(client: TestClient) -> None:
     )
     assert response.status_code == 400
     assert response.json() == _error("fetch.empty")
+
+
+def test_twitter_picker_tunnels_stream_the_cdn_bytes(client: TestClient) -> None:
+    # The whole path: POST / gives a picker, then GET /tunnel on its photo and on
+    # its thumbnail streams the CDN's bytes with the filenames we chose.
+    expected = _mixed_expected(convert_gif=True, proxied=True)
+    response = _post_tweet(client, MIXED_LINK, MIXED_ID, alwaysProxy=True)
+    photo = response.json()["picker"][1]
+    photo_cdn = _mixed_expected(convert_gif=True, proxied=False)[1][1]
+    assert expected[1] == ("photo", None)
+    assert photo_cdn is not None
+    with respx.mock() as router:
+        router.get(photo_cdn).mock(
+            return_value=httpx.Response(
+                200, content=b"photo-bytes", headers={"content-type": "image/jpeg"}
+            )
+        )
+        full = client.get(photo["url"])
+        thumb = client.get(photo["thumb"])
+    assert full.status_code == 200
+    assert full.content == b"photo-bytes"
+    assert "twitter_" in full.headers["content-disposition"]
+    assert full.headers["cross-origin-resource-policy"] == "cross-origin"
+    assert "_2.jpg" in full.headers["content-disposition"]
+    assert thumb.status_code == 200
+    assert thumb.content == b"photo-bytes"
+    assert "_2_thumb.jpg" in thumb.headers["content-disposition"]

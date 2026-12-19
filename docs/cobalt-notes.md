@@ -98,3 +98,7 @@ Source: `/Users/ducdv/opensources/cobalt` (read-only). Paths below are relative 
 - Scaling: a cluster of workers sharing a port, with secrets synced over IPC and Redis as shared state.
 - Config is via env vars with hot reload (`core/env.js`).
 - Gaps to fix in the port: observability, health checks, constant-time comparisons.
+
+## Parity
+
+See [cobalt-parity.md](cobalt-parity.md): one row per cobalt behaviour, with what matches, what deviates on purpose and what is missing.

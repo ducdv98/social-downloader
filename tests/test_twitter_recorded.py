@@ -272,15 +272,17 @@ def test_extract_recorded_mixed_is_a_picker() -> None:
     photo = _recorded(MIXED_ID)["mediaDetails"][1]["media_url_https"]
     first_gif = _variant_urls(MIXED_ID, 2)[0]
     second_gif = _variant_urls(MIXED_ID, 3)[0]
+    details = _recorded(MIXED_ID)["mediaDetails"]
+    thumbs = [d["media_url_https"] for d in details]
     assert _extract(MIXED_ID) == ExtractResult(
         url="",
-        filename="",
-        audio_filename="",
+        filename=f"twitter_{MIXED_ID}",
+        audio_filename=f"twitter_{MIXED_ID}_audio",
         items=(
-            MediaItem(type="video", url=video.removesuffix("?tag=16")),
+            MediaItem(type="video", url=video.removesuffix("?tag=16"), thumb=thumbs[0]),
             MediaItem(type="photo", url=f"{photo}?name=4096x4096"),
-            MediaItem(type="gif", url=first_gif),
-            MediaItem(type="gif", url=second_gif),
+            MediaItem(type="gif", url=first_gif, thumb=thumbs[2]),
+            MediaItem(type="gif", url=second_gif, thumb=thumbs[3]),
         ),
     )
 

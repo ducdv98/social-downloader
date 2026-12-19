@@ -146,13 +146,15 @@ def _media_item(item: _Media) -> MediaItem | None:
             if url is None:
                 return None
             return MediaItem(
-                type="gif" if item.type == "animated_gif" else "video", url=url
+                type="gif" if item.type == "animated_gif" else "video",
+                url=url,
+                thumb=item.media_url_https,
             )
         case _:
             assert_never(item.type)
 
 
-def _picker_result(media: list[_Media]) -> ExtractResult | ExtractError:
+def _picker_result(tweet_id: str, media: list[_Media]) -> ExtractResult | ExtractError:
     items: list[MediaItem] = []
     for item in media:
         media_item = _media_item(item)
@@ -162,8 +164,8 @@ def _picker_result(media: list[_Media]) -> ExtractResult | ExtractError:
 
     return ExtractResult(
         url="",
-        filename="",
-        audio_filename="",
+        filename=f"twitter_{tweet_id}",
+        audio_filename=f"twitter_{tweet_id}_audio",
         items=tuple(items),
     )
 
@@ -258,6 +260,6 @@ class TwitterExtractor:
 
         media = _select(media, params)
         if len(media) > 1:
-            return _picker_result(media)
+            return _picker_result(twitter_id, media)
 
         return _media_result(twitter_id, media[0])

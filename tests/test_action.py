@@ -935,38 +935,72 @@ PICKER_ENTRY_CASES = [
     pytest.param(
         MediaItem(type="photo", url=PHOTO),
         True,
-        PickerEntry(type="photo", url=PHOTO),
+        PickerEntry(type="photo", url=PHOTO, thumb=PHOTO, filename="s_1.jpg"),
         id="photo, convert on -> direct photo",
     ),
     pytest.param(
         MediaItem(type="photo", url=PHOTO),
         False,
-        PickerEntry(type="photo", url=PHOTO),
+        PickerEntry(type="photo", url=PHOTO, thumb=PHOTO, filename="s_1.jpg"),
         id="photo, convert off -> direct photo",
     ),
     pytest.param(
         MediaItem(type="video", url=VIDEO),
         True,
-        PickerEntry(type="video", url=VIDEO),
+        PickerEntry(type="video", url=VIDEO, filename="s_1.mp4"),
         id="video, convert on -> direct video",
     ),
     pytest.param(
         MediaItem(type="video", url=VIDEO),
         False,
-        PickerEntry(type="video", url=VIDEO),
+        PickerEntry(type="video", url=VIDEO, filename="s_1.mp4"),
         id="video, convert off -> direct video",
     ),
     pytest.param(
         MediaItem(type="gif", url=GIF),
         True,
-        PickerEntry(type="gif", url=GIF, processing="gif"),
+        PickerEntry(type="gif", url=GIF, processing="gif", filename="s_1.gif"),
         id="gif, convert on -> gif entry that needs a gif tunnel",
     ),
     pytest.param(
         MediaItem(type="gif", url=GIF),
         False,
-        PickerEntry(type="video", url=GIF),
+        PickerEntry(type="video", url=GIF, filename="s_1.mp4"),
         id="gif, convert off -> direct video",
+    ),
+    pytest.param(
+        MediaItem(type="photo", url=PHOTO, thumb="https://cdn.example/t.jpg"),
+        True,
+        PickerEntry(
+            type="photo",
+            url=PHOTO,
+            thumb="https://cdn.example/t.jpg",
+            filename="s_1.jpg",
+        ),
+        id="photo with its own thumb keeps it",
+    ),
+    pytest.param(
+        MediaItem(type="video", url=VIDEO, thumb="https://cdn.example/t.jpg"),
+        True,
+        PickerEntry(
+            type="video",
+            url=VIDEO,
+            thumb="https://cdn.example/t.jpg",
+            filename="s_1.mp4",
+        ),
+        id="video thumb is kept",
+    ),
+    pytest.param(
+        MediaItem(type="gif", url=GIF, thumb="https://cdn.example/t.jpg"),
+        True,
+        PickerEntry(
+            type="gif",
+            url=GIF,
+            processing="gif",
+            thumb="https://cdn.example/t.jpg",
+            filename="s_1.gif",
+        ),
+        id="gif thumb is kept",
     ),
 ]
 
@@ -975,17 +1009,24 @@ PICKER_ENTRY_CASES = [
 def test_picker_entry(
     item: MediaItem, convert_gif: bool, expected: PickerEntry
 ) -> None:
-    assert _picker_entry(item, convert_gif=convert_gif) == expected
+    assert _picker_entry(item, convert_gif=convert_gif, stem="s", number=1) == expected
 
 
 def test_picker_entry_is_direct_by_default() -> None:
     assert PickerEntry(type="photo", url=PHOTO).processing is None
 
 
+def test_picker_entry_number_and_stem_name_the_file() -> None:
+    entry = _picker_entry(
+        MediaItem(type="photo", url=PHOTO), convert_gif=True, stem="twitter_9", number=3
+    )
+    assert entry.filename == "twitter_9_3.jpg"
+
+
 def test_picker_entry_convert_gif_is_keyword_only() -> None:
     call: Any = _picker_entry
     with pytest.raises(TypeError):
-        call(MediaItem(type="gif", url=GIF), True)
+        call(MediaItem(type="gif", url=GIF), True, "s", 1)
 
 
 # --- plan_action: the picker plan ---------------------------------------------------
@@ -993,17 +1034,17 @@ def test_picker_entry_convert_gif_is_keyword_only() -> None:
 # What ITEMS becomes with the default convert_gif=True ...
 PICKER = PickerPlan(
     entries=(
-        PickerEntry(type="video", url=VIDEO),
-        PickerEntry(type="photo", url=PHOTO),
-        PickerEntry(type="gif", url=GIF, processing="gif"),
+        PickerEntry(type="video", url=VIDEO, filename="v_1.mp4"),
+        PickerEntry(type="photo", url=PHOTO, thumb=PHOTO, filename="v_2.jpg"),
+        PickerEntry(type="gif", url=GIF, processing="gif", filename="v_3.gif"),
     )
 )
 # ... and with convert_gif=False.
 PICKER_NO_CONVERT = PickerPlan(
     entries=(
-        PickerEntry(type="video", url=VIDEO),
-        PickerEntry(type="photo", url=PHOTO),
-        PickerEntry(type="video", url=GIF),
+        PickerEntry(type="video", url=VIDEO, filename="v_1.mp4"),
+        PickerEntry(type="photo", url=PHOTO, thumb=PHOTO, filename="v_2.jpg"),
+        PickerEntry(type="video", url=GIF, filename="v_3.mp4"),
     )
 )
 
@@ -1037,7 +1078,22 @@ def test_plan_picker_keeps_a_single_item() -> None:
         audio_bitrate="128",
         convert_gif=True,
     )
-    assert plan == PickerPlan(entries=(PickerEntry(type="photo", url=PHOTO),))
+    assert plan == PickerPlan(
+        entries=(PickerEntry(type="photo", url=PHOTO, thumb=PHOTO, filename="v_1.jpg"),)
+    )
+
+
+def test_plan_picker_without_a_filename_uses_a_fallback_stem() -> None:
+    result = replace(_result(items=ITEMS[:1]), filename="")
+    plan = plan_action(
+        result,
+        "picker",
+        audio_format="mp3",
+        audio_bitrate="128",
+        convert_gif=True,
+    )
+    assert isinstance(plan, PickerPlan)
+    assert plan.entries[0].filename == "picker_1.mp4"
 
 
 def test_plan_action_convert_gif_is_keyword_only() -> None:
@@ -1195,9 +1251,11 @@ def test_apply_overrides_options_are_keyword_only() -> None:
 
 PICKER_PROXIED = PickerPlan(
     entries=(
-        PickerEntry(type="video", url=VIDEO, processing="proxy"),
-        PickerEntry(type="photo", url=PHOTO, processing="proxy"),
-        PickerEntry(type="gif", url=GIF, processing="gif"),
+        PickerEntry(type="video", url=VIDEO, processing="proxy", filename="v_1.mp4"),
+        PickerEntry(
+            type="photo", url=PHOTO, processing="proxy", thumb=PHOTO, filename="v_2.jpg"
+        ),
+        PickerEntry(type="gif", url=GIF, processing="gif", filename="v_3.gif"),
     )
 )
 
@@ -1213,9 +1271,19 @@ PICKER_OVERRIDE_CASES = [
         "disabled",
         PickerPlan(
             entries=(
-                PickerEntry(type="video", url=VIDEO, processing="proxy"),
-                PickerEntry(type="photo", url=PHOTO, processing="proxy"),
-                PickerEntry(type="video", url=GIF, processing="proxy"),
+                PickerEntry(
+                    type="video", url=VIDEO, processing="proxy", filename="v_1.mp4"
+                ),
+                PickerEntry(
+                    type="photo",
+                    url=PHOTO,
+                    processing="proxy",
+                    thumb=PHOTO,
+                    filename="v_2.jpg",
+                ),
+                PickerEntry(
+                    type="video", url=GIF, processing="proxy", filename="v_3.mp4"
+                ),
             )
         ),
         id="always_proxy, convert off -> every entry proxied",

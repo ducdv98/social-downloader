@@ -6,6 +6,7 @@ from social_downloader.domain.filename import (
     create_filename,
     gif_filename,
     mute_filename,
+    split_extension,
 )
 from social_downloader.domain.options import (
     AudioBitrate,
@@ -68,7 +69,8 @@ class PickerEntry:
     type: MediaType
     url: str
     processing: PickerProcessing | None = None  # None means a direct link
-    thumb: str | None = None
+    thumb: str | None = None  # a source URL; the resolver always proxies it
+    filename: str = ""  # names the item's tunnel; the stem also names its thumb
 
 
 @dataclass(frozen=True)
@@ -84,18 +86,45 @@ _EXTRA_PROCESSING: frozenset[ProcessingType] = frozenset(
 )
 
 
-def _picker_entry(item: MediaItem, *, convert_gif: bool) -> PickerEntry:
+_PICKER_STEM_FALLBACK = "picker"
+
+
+def _picker_entry(
+    item: MediaItem, *, convert_gif: bool, stem: str, number: int
+) -> PickerEntry:
+    # cobalt: a photo's thumbnail is the photo itself (proxied); a video keeps
+    # the thumbnail its extractor found, or none.
+    thumb = item.thumb if item.thumb is not None or item.type != "photo" else item.url
     match item.type:
         case "photo":
-            return PickerEntry(type="photo", url=item.url, thumb=item.thumb)
+            return PickerEntry(
+                type="photo",
+                url=item.url,
+                thumb=thumb,
+                filename=f"{stem}_{number}.jpg",
+            )
         case "video":
-            return PickerEntry(type="video", url=item.url, thumb=item.thumb)
+            return PickerEntry(
+                type="video",
+                url=item.url,
+                thumb=thumb,
+                filename=f"{stem}_{number}.mp4",
+            )
         case "gif":
             if convert_gif:
                 return PickerEntry(
-                    type="gif", url=item.url, processing="gif", thumb=item.thumb
+                    type="gif",
+                    url=item.url,
+                    processing="gif",
+                    thumb=thumb,
+                    filename=f"{stem}_{number}.gif",
                 )
-            return PickerEntry(type="video", url=item.url, thumb=item.thumb)
+            return PickerEntry(
+                type="video",
+                url=item.url,
+                thumb=thumb,
+                filename=f"{stem}_{number}.mp4",
+            )
         case _:
             assert_never(item.type)
 
@@ -261,10 +290,11 @@ def plan_action(
                 if result.is_audio_only
                 else None
             )
+            stem = split_extension(result.filename)[0] or _PICKER_STEM_FALLBACK
             return PickerPlan(
                 entries=tuple(
-                    _picker_entry(item, convert_gif=convert_gif)
-                    for item in result.items
+                    _picker_entry(item, convert_gif=convert_gif, stem=stem, number=n)
+                    for n, item in enumerate(result.items, start=1)
                 ),
                 audio=audio,
             )

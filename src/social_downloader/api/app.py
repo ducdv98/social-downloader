@@ -65,6 +65,7 @@ from social_downloader.domain.apikey import (
 )
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor
+from social_downloader.domain.filename import split_extension
 from social_downloader.domain.ratelimit import (
     RateLimitStore,
     rate_key,
@@ -150,18 +151,6 @@ def _answered(service: str | None, answer: tuple[int, ResponseModel]) -> JSONRes
 
 def _now_ms() -> int:
     return time.time_ns() // 1_000_000
-
-
-def _picker_response(plan: PickerPlan) -> tuple[int, ResponseModel]:
-    if any(entry.processing == "proxy" for entry in plan.entries):
-        return error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
-    items: list[PickerItem] = []
-    for entry in plan.entries:
-        if entry.processing == "gif":
-            items.append(PickerItem(type="video", url=entry.url, thumb=entry.thumb))
-        else:
-            items.append(PickerItem(type=entry.type, url=entry.url, thumb=entry.thumb))
-    return 200, PickerResponse(picker=items)
 
 
 def get_http_client(request: Request) -> httpx.AsyncClient:
@@ -251,6 +240,61 @@ def get_resolver(
     hmac_key: Annotated[bytes, Depends(get_hmac_key)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Resolver:
+    async def make_tunnel(
+        plan: TunnelPlan, *, service: str, headers: Mapping[str, str]
+    ) -> str:
+        record = TunnelRecord(service=service, plan=plan, headers=headers)
+        url = await create_tunnel(
+            record,
+            store=store,
+            hmac_key=hmac_key,
+            base_url=str(settings.api_url)
+            if settings.api_url is not None
+            else str(http_request.base_url),
+            now_ms=_now_ms(),
+            lifespan_seconds=settings.tunnel_lifespan,
+        )
+        observe.tunnel_created(plan.processing)
+        return url
+
+    async def picker_response(
+        plan: PickerPlan, *, service: str, headers: Mapping[str, str]
+    ) -> PickerResponse:
+        items: list[PickerItem] = []
+        for entry in plan.entries:
+            url = entry.url
+            if entry.processing is not None:
+                url = await make_tunnel(
+                    TunnelPlan(
+                        processing=entry.processing,
+                        urls=(entry.url,),
+                        filename=entry.filename,
+                    ),
+                    service=service,
+                    headers=headers,
+                )
+            thumb = None
+            if entry.thumb is not None:
+                # Thumbnails are always proxied: some CDNs send
+                # Cross-Origin-Resource-Policy: same-origin (cobalt, instagram.js).
+                stem = split_extension(entry.filename)[0]
+                thumb = await make_tunnel(
+                    TunnelPlan(
+                        processing="proxy",
+                        urls=(entry.thumb,),
+                        filename=f"{stem}_thumb.jpg",
+                    ),
+                    service=service,
+                    headers=headers,
+                )
+            items.append(PickerItem(type=entry.type, url=url, thumb=thumb))
+        if plan.audio is None:
+            return PickerResponse(picker=items)
+        audio = await make_tunnel(plan.audio, service=service, headers=headers)
+        return PickerResponse(
+            picker=items, audio=audio, audio_filename=plan.audio.filename
+        )
+
     async def resolver(
         request: ApiRequest, extracted: Extracted
     ) -> tuple[int, ResponseModel]:
@@ -290,25 +334,14 @@ def get_resolver(
             return 200, RedirectResponse(url=plan.url, filename=plan.filename)
 
         if isinstance(plan, PickerPlan):
-            return _picker_response(plan)
+            return 200, await picker_response(
+                plan, service=extracted.service, headers=result.headers
+            )
 
         if isinstance(plan, TunnelPlan) and plan.processing in _TUNNELED:
-            record = TunnelRecord(
-                service=extracted.service,
-                plan=plan,
-                headers=result.headers,
+            url = await make_tunnel(
+                plan, service=extracted.service, headers=result.headers
             )
-            url = await create_tunnel(
-                record,
-                store=store,
-                hmac_key=hmac_key,
-                base_url=str(settings.api_url)
-                if settings.api_url is not None
-                else str(http_request.base_url),
-                now_ms=_now_ms(),
-                lifespan_seconds=settings.tunnel_lifespan,
-            )
-            observe.tunnel_created(plan.processing)
             return 200, TunnelResponse(url=url, filename=plan.filename)
         return error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
 

@@ -172,3 +172,19 @@ Take one batch per session (ADR 0036). Tick boxes as you go.
 - [x] 12.3 Instagram (several fallbacks, cookies, pickers)
 - [x] 12.4 YouTube: research first (a library such as `yt-dlp` internals or `pytubefix` vs a port of cobalt's `youtubei.js` use) and record the choice in an ADR, then the extractor (**chosen: yt-dlp as a library, selection stays ours, ADR 0042**)
 - [x] 12.5 Operations: a live test suite run on a schedule (one real link per service), and Prometheus metrics (open question 54)
+
+## Phase 13: Parity with cobalt
+
+**Goal:** close the gaps listed in `docs/cobalt-parity.md`. Spec and tickets: `.scratch/remaining-cobalt-port/`.
+
+- [x] 13.1 Parity table (`docs/cobalt-parity.md`)
+- [x] 13.2 Picker items as tunnels (2026-12-19, ADR 0008 superseded)
+- [ ] 13.3 Bluesky, Instagram and Snapchat pickers use tunnels
+- [ ] 13.4 Transplant for YouTube
+- [ ] 13.5 IPv6 freebind
+- [ ] 13.6 TLS cipher shuffling
+- [ ] 13.7 Private-address (SSRF) block
+- [ ] 13.8 Live checks for services never seen working
+- [ ] 13.9 Env gates: `FORCE_LOCAL_PROCESSING`, `ENABLE_DEPRECATED_YOUTUBE_HLS`, `YOUTUBE_ALLOW_BETTER_AUDIO`, `PROCESSING_PRIORITY`
+- [ ] 13.10 Outbound proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`)
+

@@ -1,6 +1,6 @@
 # 0008: Pickers before tunnels: leave out the parts that need a tunnel
 
-- **Status:** Accepted (temporary; revisit in Phase 5)
+- **Status:** Superseded on 2026-12-19 (ticket 13.2): picker items, thumbnails and audio are tunnels now
 - **Date:** 2026-12-04
 
 ## Context
@@ -48,3 +48,13 @@ to cobalt:
   of a `.gif`. This is a visible deviation from cobalt.
 - Phase 5 removal: the resolver turns every non-`None` processing into a tunnel URL,
   adds `thumb` and `audio`, and this ADR becomes "Superseded".
+
+## Superseded (2026-12-19)
+
+The resolver now turns every picker entry into what cobalt sends:
+
+- A `proxy` or `gif` entry (the request had `alwaysProxy`, or the item is a GIF to convert) is a tunnel.
+- Every `thumb` is a `proxy` tunnel. A photo without a thumbnail uses the photo itself, like cobalt's Twitter, Bluesky and Snapchat code. Instagram's thumbnails need this because the CDN sends `Cross-Origin-Resource-Policy: same-origin`.
+- The picker `audio` plan is a tunnel, answered as `audio` and `audioFilename`.
+
+One small deviation from cobalt: item filenames are `{stem}_{n}.{ext}` (and `{stem}_{n}_thumb.jpg`), made in `domain/action.py` from the result's filename, instead of a name written in each extractor. Twitter and Snapchat pickers now set a result filename for this (`twitter_<id>`, `snapchat_<username>`). A thumbnail's name is never shown to a user.

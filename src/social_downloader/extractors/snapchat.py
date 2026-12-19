@@ -137,8 +137,8 @@ class SnapchatExtractor:
             items = tuple(self._picker_item(snap) for snap in highlights[0].snapList)
             return ExtractResult(
                 url="",
-                filename="",
-                audio_filename="",
+                filename=f"snapchat_{username}",
+                audio_filename=f"snapchat_{username}_audio",
                 items=items,
             )
         return None

@@ -945,7 +945,7 @@ def test_resolver_builds_extract_options(
     assert spy.options == [expected]
 
 
-# --- The real resolver with a picker (ADR 0008) -------------------------------------
+# --- The real resolver with a picker (tunnels for items, thumbs, audio) ---------
 #
 # No extractor returns items yet (Twitter comes in 5b), so a fake extractor hands
 # the real resolver a fixed result. The rules until Phase 5 (tunnels):
@@ -982,124 +982,151 @@ PICKER_RESULT = ExtractResult(
     ),
 )
 
-# The answer for PICKER_RESULT whenever no entry needs a proxy tunnel.
-PICKER_JSON = {
-    "status": "picker",
-    "picker": [
-        {"type": "video", "url": PICKER_VIDEO},
-        {"type": "photo", "url": PICKER_PHOTO},
-        {"type": "video", "url": PICKER_GIF},
-    ],
-}
 
-# (request fields besides url, expected HTTP status, expected JSON response)
+def _record_at(store: Store, url: str) -> TunnelRecord:
+    """The record behind a tunnel URL, read back the way GET /tunnel does."""
+    query = dict(pair.split("=", 1) for pair in url.split("?", 1)[1].split("&"))
+    record = asyncio.run(
+        verify_tunnel(
+            query, store=store, hmac_key=HMAC_KEY, now_ms=time.time_ns() // 1_000_000
+        )
+    )
+    assert isinstance(record, TunnelRecord)
+    return record
+
+
+def _proxy(url: str, filename: str) -> TunnelPlan:
+    return TunnelPlan(processing="proxy", urls=(url,), filename=filename)
+
+
+# What each item of PICKER_RESULT becomes: (type, a direct URL or the plan behind
+# its tunnel, the plan behind its thumbnail tunnel or None).
+_PHOTO_THUMB = _proxy(PICKER_PHOTO, "twitter_1_2_thumb.jpg")
+_GIF_TUNNEL = TunnelPlan(
+    processing="gif", urls=(PICKER_GIF,), filename="twitter_1_3.gif"
+)
+_DEFAULT_PICKER = [
+    ("video", PICKER_VIDEO, None),
+    ("photo", PICKER_PHOTO, _PHOTO_THUMB),
+    ("gif", _GIF_TUNNEL, None),
+]
+
+# (request fields besides url, expected items)
 PICKER_RESPONSE_CASES = [
-    pytest.param(
-        {}, 200, PICKER_JSON, id="defaults: the gif is sent as its mp4 (ADR 0008)"
-    ),
+    pytest.param({}, _DEFAULT_PICKER, id="defaults: a gif tunnel and a photo thumb"),
     pytest.param(
         {"convertGif": False},
-        200,
-        PICKER_JSON,
-        id="convertGif off: a video in cobalt too",
+        [
+            ("video", PICKER_VIDEO, None),
+            ("photo", PICKER_PHOTO, _PHOTO_THUMB),
+            ("video", PICKER_GIF, None),
+        ],
+        id="convertGif off: a direct video",
     ),
     pytest.param(
         {"alwaysProxy": True},
-        400,
-        _error("service.tunnel_unsupported"),
-        id="alwaysProxy needs proxy tunnels -> tunnel_unsupported",
+        [
+            ("video", _proxy(PICKER_VIDEO, "twitter_1_1.mp4"), None),
+            ("photo", _proxy(PICKER_PHOTO, "twitter_1_2.jpg"), _PHOTO_THUMB),
+            ("gif", _GIF_TUNNEL, None),
+        ],
+        id="alwaysProxy: photos and videos become proxy tunnels",
     ),
     pytest.param(
-        {"localProcessing": "forced"},
-        200,
-        PICKER_JSON,
-        id="localProcessing forced leaves a picker alone",
+        {"localProcessing": "forced"}, _DEFAULT_PICKER, id="forced leaves it alone"
     ),
     pytest.param(
         {"localProcessing": "preferred"},
-        200,
-        PICKER_JSON,
-        id="localProcessing preferred leaves a picker alone",
+        _DEFAULT_PICKER,
+        id="preferred leaves it alone",
     ),
     pytest.param(
-        {"downloadMode": "audio"},
-        200,
-        PICKER_JSON,
-        id="picker beats downloadMode audio",
+        {"downloadMode": "audio"}, _DEFAULT_PICKER, id="picker beats downloadMode audio"
     ),
     pytest.param(
-        {"downloadMode": "mute"}, 200, PICKER_JSON, id="picker beats downloadMode mute"
+        {"downloadMode": "mute"}, _DEFAULT_PICKER, id="picker beats downloadMode mute"
     ),
 ]
 
 
-@pytest.mark.parametrize(("fields", "status", "expected"), PICKER_RESPONSE_CASES)
+@pytest.mark.parametrize(("fields", "expected"), PICKER_RESPONSE_CASES)
 def test_resolver_sends_a_picker(
-    use_resolver: UseResolver,
     fields: dict[str, object],
-    status: int,
-    expected: dict[str, Any],
+    expected: list[tuple[str, str | TunnelPlan, TunnelPlan | None]],
 ) -> None:
-    client = use_resolver(_real_resolver({"twitter": FixedExtractor(PICKER_RESULT)}))
-    body = json.dumps({"url": URL, **fields}).encode()
-    response = client.post("/", content=body, headers=JSON)
-    assert response.status_code == status
-    assert response.json() == expected
+    store = MemoryStore()
+    resolver = _real_resolver({"twitter": FixedExtractor(PICKER_RESULT)}, store)
+    status, body = _resolve(resolver, fields)
+    assert status == 200
+    assert isinstance(body, PickerResponse)
+    assert body.audio is None
+    assert body.audio_filename is None
+    assert len(body.picker) == len(expected)
+    for item, (item_type, target, thumb_plan) in zip(
+        body.picker, expected, strict=True
+    ):
+        assert item.type == item_type
+        if isinstance(target, TunnelPlan):
+            record = _record_at(store, item.url)
+            assert record == TunnelRecord(plan=target, service="twitter")
+        else:
+            assert item.url == target
+        if thumb_plan is None:
+            assert item.thumb is None
+        else:
+            assert item.thumb is not None
+            assert _record_at(store, item.thumb).plan == thumb_plan
 
 
-def test_resolver_picker_with_only_photos() -> None:
-    # Called directly: the body is the pydantic model, before JSON.
+def test_resolver_picker_thumbnails_are_always_proxied() -> None:
     result = ExtractResult(
-        url=PICKER_PHOTO,
-        filename="f.jpg",
-        audio_filename="f_audio",
+        url="",
+        filename="ig_1",
+        audio_filename="ig_1_audio",
         items=(
-            MediaItem(type="photo", url=PICKER_PHOTO),
-            MediaItem(type="photo", url=PICKER_PHOTO + "?2"),
+            MediaItem(
+                type="video", url=PICKER_VIDEO, thumb="https://cdn.example/t.jpg"
+            ),
         ),
     )
-    resolver = _real_resolver({"twitter": FixedExtractor(result)})
-    request = ApiRequest.model_validate({"url": URL})
-
-    async def scenario() -> tuple[int, ResponseModel]:
-        return await resolver(request, Extracted("twitter", {"user": "u", "id": "1"}))
-
-    status, body = asyncio.run(scenario())
-    assert status == 200
-    assert body == PickerResponse(
-        picker=[
-            PickerItem(type="photo", url=PICKER_PHOTO),
-            PickerItem(type="photo", url=PICKER_PHOTO + "?2"),
-        ]
+    store = MemoryStore()
+    resolver = _real_resolver({"twitter": FixedExtractor(result)}, store)
+    _, body = _resolve(resolver)
+    assert isinstance(body, PickerResponse)
+    assert body.picker[0].url == PICKER_VIDEO
+    assert body.picker[0].thumb is not None
+    assert _record_at(store, body.picker[0].thumb).plan == _proxy(
+        "https://cdn.example/t.jpg", "ig_1_1_thumb.jpg"
     )
 
 
-def test_resolver_picker_drops_the_audio_for_now(use_resolver: UseResolver) -> None:
-    # 5c: a picker with a background track (TikTok photos). The plan carries an
-    # audio TunnelPlan, but ADR 0008 leaves `audio` and `audioFilename` out of
-    # the answer until Phase 5 can turn it into a tunnel URL.
+def test_resolver_picker_audio_is_a_tunnel() -> None:
+    # A picker with a background track (TikTok photos): the audio plan becomes a
+    # tunnel, and the answer carries its URL and filename (cobalt createResponse).
     result = ExtractResult(
         url="https://cdn.example/music.mp3",
         filename="",
         audio_filename="tiktok_u_1_audio",
         is_audio_only=True,
         best_audio="mp3",
+        headers={"cookie": "c=1"},
         items=(
             MediaItem(type="photo", url=PICKER_PHOTO),
             MediaItem(type="photo", url=PICKER_PHOTO + "?2"),
         ),
     )
-    client = use_resolver(_real_resolver({"twitter": FixedExtractor(result)}))
-    body = json.dumps({"url": URL, "audioFormat": "best"}).encode()
-    response = client.post("/", content=body, headers=JSON)
-    assert response.status_code == 200
-    assert response.json() == {
-        "status": "picker",
-        "picker": [
-            {"type": "photo", "url": PICKER_PHOTO},
-            {"type": "photo", "url": PICKER_PHOTO + "?2"},
-        ],
-    }
+    store = MemoryStore()
+    resolver = _real_resolver({"twitter": FixedExtractor(result)}, store)
+    status, body = _resolve(resolver, {"audioFormat": "best"})
+    assert status == 200
+    assert isinstance(body, PickerResponse)
+    assert body.audio_filename == "tiktok_u_1_audio.mp3"
+    assert body.audio is not None
+    record = _record_at(store, body.audio)
+    assert record.plan.processing == "proxy"
+    assert record.plan.urls == ("https://cdn.example/music.mp3",)
+    assert record.plan.filename == "tiktok_u_1_audio.mp3"
+    assert record.headers == {"cookie": "c=1"}
 
 
 # --- the resolver hands out tunnel links (Phase 5, item 4) ---------------------------

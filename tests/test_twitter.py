@@ -808,10 +808,14 @@ def test_extract_several_items_gives_a_picker() -> None:
     )
     assert _extract(api) == ExtractResult(
         url="",
-        filename="",
-        audio_filename="",
+        filename=f"twitter_{TWEET_ID}",
+        audio_filename=f"twitter_{TWEET_ID}_audio",
         items=(
-            MediaItem(type="video", url="https://v/a.mp4"),
+            MediaItem(
+                type="video",
+                url="https://v/a.mp4",
+                thumb="https://pbs.twimg.com/amplify_video_thumb/1/img/a.jpg",
+            ),
             MediaItem(type="photo", url=f"{PHOTO_URL}?name=4096x4096"),
         ),
     )
@@ -853,7 +857,7 @@ def test_extract_unusable_item_gives_fetch_empty() -> None:
 # The extractor reports what the post holds; the decider applies convertGif
 # (5a, _picker_entry). Two differences from the single-item path (_media_result):
 #   - a photo needs no file extension: cobalt only uses it for the thumbnail's
-#     tunnel filename (twitter.js:328), and we send no thumbnails (ADR 0008);
+#     tunnel filename (twitter.js:328); ours is made in the decider (domain/action.py);
 #   - nothing is marked is_photo or is_gif: the item's type says it.
 
 # (source item, expected MediaItem)
@@ -870,12 +874,16 @@ MEDIA_ITEM_CASES = [
     ),
     pytest.param(
         _video(),
-        MediaItem(type="video", url="https://v/hi"),
+        MediaItem(
+            type="video", url="https://v/hi", thumb="https://pbs.twimg.com/thumb.jpg"
+        ),
         id="video -> best mp4, tag stripped",
     ),
     pytest.param(
         _video("animated_gif"),
-        MediaItem(type="gif", url="https://v/hi"),
+        MediaItem(
+            type="gif", url="https://v/hi", thumb="https://pbs.twimg.com/thumb.jpg"
+        ),
         id="animated_gif -> gif, best mp4",
     ),
 ]
@@ -921,21 +929,29 @@ def test_picker_result_keeps_the_order() -> None:
         _Media(type="photo", media_url_https=PHOTO_URL),
         _video("animated_gif"),
     ]
-    assert _picker_result(media) == ExtractResult(
+    assert _picker_result("123", media) == ExtractResult(
         url="",
-        filename="",
-        audio_filename="",
+        filename="twitter_123",
+        audio_filename="twitter_123_audio",
         items=(
-            MediaItem(type="video", url="https://v/hi"),
+            MediaItem(
+                type="video",
+                url="https://v/hi",
+                thumb="https://pbs.twimg.com/thumb.jpg",
+            ),
             MediaItem(type="photo", url=f"{PHOTO_URL}?name=4096x4096"),
-            MediaItem(type="gif", url="https://v/hi"),
+            MediaItem(
+                type="gif", url="https://v/hi", thumb="https://pbs.twimg.com/thumb.jpg"
+            ),
         ),
     )
 
 
 def test_picker_result_sets_no_single_item_flags() -> None:
     # The decider must reach "picker" from items alone; is_photo would win over it.
-    result = _picker_result([_Media(type="photo", media_url_https=PHOTO_URL)] * 2)
+    result = _picker_result(
+        "123", [_Media(type="photo", media_url_https=PHOTO_URL)] * 2
+    )
     assert isinstance(result, ExtractResult)
     assert not result.is_photo
     assert not result.is_gif
@@ -949,13 +965,13 @@ def test_picker_result_sets_no_single_item_flags() -> None:
 def test_picker_result_one_unusable_item_gives_fetch_empty(position: int) -> None:
     media = [_video(), _Media(type="photo", media_url_https=PHOTO_URL), _video()]
     media[position] = _Media(type="video")  # no video_info, so no mp4
-    assert _picker_result(media) == ExtractError(ErrorCode.FETCH_EMPTY)
+    assert _picker_result("123", media) == ExtractError(ErrorCode.FETCH_EMPTY)
 
 
 def test_picker_result_does_not_change_its_input() -> None:
     media = [_video(), _Media(type="photo", media_url_https=PHOTO_URL)]
     before = list(media)
-    _picker_result(media)
+    _picker_result("123", media)
     assert media == before
 
 
