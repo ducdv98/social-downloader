@@ -273,3 +273,26 @@ def test_audio_best_is_a_copy_through_ffmpeg() -> None:
         assert plan.audio is not None
         assert plan.audio.copy is copy
         assert plan.filename == "soundcloud_1234_audio.mp3"
+
+
+def test_a_track_with_only_aac_hls_streams_gives_m4a() -> None:
+    # What soundcloud.com answered live on 2026-12-19: no opus, no mp3.
+    track = _track()
+    track["media"]["transcodings"] = [
+        {
+            "url": TRANSCODE + "a160",
+            "preset": "aac_160k",
+            "format": {"protocol": "hls"},
+        },
+        {"url": TRANSCODE + "a96", "preset": "aac_96k", "format": {"protocol": "hls"}},
+    ]
+    with respx.mock(assert_all_called=False) as router:
+        _mock(router, track, file="https://cf.example/aac/playlist.m3u8?x=1")
+        result = _extract()
+        asked = [
+            c.request.url.path for c in router.calls if "media" in c.request.url.path
+        ]
+    assert isinstance(result, ExtractResult)
+    assert result.best_audio == "m4a"
+    assert result.is_hls is True
+    assert asked[0].endswith("a160")  # the first, bigger one

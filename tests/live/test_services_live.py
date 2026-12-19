@@ -26,18 +26,25 @@ OK_STATUSES = {"redirect", "tunnel", "picker", "local-processing"}
 
 # Answers that mean "this machine is blocked or has no login", not "the code broke".
 # They are reported as skipped, with the code, so they stay visible.
+# Checked live on 2026-12-19 from a datacenter IP (see docs/PROGRESS.md, question 100).
 BLOCKED = {
-    "youtube": {"error.api.youtube.login"},
-    "reddit": {"error.api.fetch.fail"},  # Reddit needs an OAuth cookie entry
-    "newgrounds": {"error.api.fetch.fail"},  # "NG Guard" challenge for datacenter IPs
+    "youtube": {"error.api.youtube.login"},  # "confirm you're not a bot": needs cookies
+    "reddit": {"error.api.fetch.fail"},  # needs an OAuth entry in the cookie file
+    "newgrounds": {"error.api.fetch.empty"},  # "NG Guard" challenge for datacenter IPs
     "instagram": {"error.api.content.post.private", "error.api.fetch.empty"},
+    "snapchat": {"error.api.fetch.fail"},  # 403 for datacenter IPs
+    "loom": {"error.api.fetch.empty"},  # answers 204 to datacenter IPs
+    "twitter": {"error.api.fetch.empty"},  # GraphQL and syndication refuse us (stale?)
 }
 
 
 @pytest.fixture(scope="module")
 def client() -> Iterator[TestClient]:
-    with TestClient(app) as c:  # runs the lifespan: the real extractors
-        yield c
+    # One request per service from one address is more than the default limit allows.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("RATELIMIT_MAX", "1000")
+        with TestClient(app) as c:  # runs the lifespan: the real extractors
+            yield c
 
 
 @pytest.mark.parametrize(

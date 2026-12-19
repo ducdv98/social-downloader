@@ -139,6 +139,12 @@ class SoundCloudExtractor:
         # mp3 when the user asks for it or when there is no opus
         if mp3 is not None and (options.audio_format == "mp3" or selected is None):
             selected, best_audio = mp3, "mp3"
+        if selected is None:
+            # Deviation (ADR 0041): in 2026 many tracks list only `aac_160k` and
+            # `aac_96k` HLS streams, so cobalt's opus and mp3 presets find nothing.
+            # reversed: the helper keeps the last HLS match, the first is the biggest
+            selected = _best_for_preset(list(reversed(transcodings)), "aac")
+            best_audio = "m4a"
         if selected is None or not isinstance(selected.get("url"), str):
             return ExtractError(ErrorCode.FETCH_EMPTY)
 
