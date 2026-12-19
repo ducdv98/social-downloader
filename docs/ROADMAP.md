@@ -1,7 +1,7 @@
 # Roadmap
 
 Each phase lists a **goal**, the **concepts** it teaches, the cobalt **reference** files, and the **done when** checklist.
-Take one step per session. Tick boxes as you go.
+Take one batch per session (ADR 0036). Tick boxes as you go.
 
 ---
 
@@ -107,7 +107,7 @@ Take one step per session. Tick boxes as you go.
 - [x] Optional session JWT (built with the standard library; Turnstile, `POST /session` with its own limit, the `Bearer` check on `POST /` skipped for an accepted key; ADR 0021)
 - [x] structlog JSON logs (no request logs, uvicorn's access log off, the `social-downloader` entry point; ADR 0022) and a liveness-only `GET /health` (ADR 0023)
 - [x] CORS (`CORS_WILDCARD`, `CORS_URL`; Starlette's `CORSMiddleware` built from the settings, outside every check; open questions 44 and 50; ADR 0024)
-- [ ] Prometheus metrics (deferred on 2026-12-12; the proposal is in open question 54)
+- [ ] Prometheus metrics (deferred on 2026-12-12; the proposal is in open question 54; moved to item 12.5 on 2026-12-19)
 
 ## Phase 8: Deploy
 
@@ -119,21 +119,12 @@ Take one step per session. Tick boxes as you go.
 - [x] Multiple workers sharing secrets and state through Redis and config (3a: rate-limit counters in Redis; 3b: shared rate salt from `RATE_SALT`, ADR 0027; 3c: `API_INSTANCE_COUNT` workers through uvicorn's supervisor and an app factory, ADR 0028)
 - [x] Load-test smoke check (`python -m social_downloader.loadcheck`, ADR 0029; it found the missing `TCP_NODELAY` with several workers, fixed in the ADR 0028 item 4 amendment)
 
-## Phase 9: Hard extractors (stretch)
+## Phase 9: Hard extractors (closed)
 
-**Status:** paused on 2026-12-15 after item 1, because Phase 10 (the web client) comes first (ADR 0032). The open items stay here and resume after Phase 10. A new service needs no client change, because the client only reads the response's `status`.
-**Goal:** the difficult services.
-**Concepts:** client emulation, signature deciphering, HLS playlists, cookies and proxies, IP rotation.
-**Reference:** `services/youtube.js`, `services/instagram.js`, `stream/internal-hls.js`.
+**Status:** closed on 2026-12-19 after item 1. Its open items moved to Phases 11 and 12 (ADR 0036), where each shared feature arrives together with the first service that uses it.
+**Reference:** `services/facebook.js`.
 
 - [x] Facebook (page HTML, `browser_native_hd_url` / `browser_native_sd_url` → redirect; `fb.watch` and `?v=` aliases; short links; cobalt `services/facebook.js`). Added and done on 2026-12-15 as a warm-up before the hard services: 9.1a path percent-encoding (ADR 0003 amendment), 9.1b config and aliases, 9.1c extractor (ADR 0030), 9.1d `fb.watch` short links (ADR 0031)
-- [ ] Instagram
-- [ ] Reddit (OAuth, separate audio track → merge)
-- [ ] YouTube (via a library such as `yt-dlp` internals or `pytubefix`; research first)
-- [ ] Filename styles (`filenameStyle`, `filenameAttributes`, cobalt `create-filename.js`) with the first service that sets attributes (ADR 0009)
-- [ ] HLS support
-- [ ] Internal tunnel for ffmpeg inputs (cobalt `core/itunnel.js`, `stream/internal.js`): headers and 8 MB `Range` chunks in Python, retry after 403, no cookies in ffmpeg's arguments; replaces `-headers` (ADR 0014)
-- [ ] Live test suite run on a schedule
 
 ## Phase 10: Web client (Angular)
 
@@ -155,3 +146,29 @@ Take one step per session. Tick boxes as you go.
 - [x] 10.10 End-to-end smoke test in a real browser against the compose stack (Playwright): paste a streamable link, get the file (done on 2026-12-17: `web/e2e/smoke.e2e.ts`; the offline part runs in the CI `e2e` job, the Streamable part with `E2E_ONLINE=1`, ADR 0035)
 
 **Out of scope for now:** cobalt's in-browser processing (libav.js workers, the processing queue, the remux page), languages other than English, themes, analytics, and the about, donate and changelog pages. Revisit them after Phase 10.
+
+---
+
+## Phase 11: Easy services and their shared features
+
+**Status:** next (ADR 0036).
+**Goal:** most of cobalt's simple services work, and each shared feature arrives with the first service that uses it, so nothing is built before something calls it.
+**Pace:** one batch per session. For a service that repeats a known pattern, Claude writes the code and tests after a short context, and the owner reviews them. A new concept (filename styles, duration limits, cookies, merging a separate audio track) keeps the full mentoring format, and the owner writes that part (ADR 0036).
+**Concepts:** string templates and sanitising filenames, `datetime` and durations, reading JSON files at startup, cookie jars and `Set-Cookie`, OAuth client credentials.
+**Reference:** `processing/create-filename.js`, `processing/cookie/` (`manager.js`, `cookie.js`), `core/env.js` (`durationLimit`), `services/pinterest.js`, `tumblr.js`, `newgrounds.js`, `ok.js`, `twitch.js`, `loom.js`, `snapchat.js`, `bilibili.js`, `reddit.js`.
+
+- [ ] 11.1 Filename styles: `filenameStyle` (`classic`, `basic`, `pretty`, `nerdy`) and `filenameAttributes` (cobalt `create-filename.js`, ADR 0009 Half B), proven by Pinterest (photo or video redirect), Tumblr and Newgrounds (both set filename attributes and can be audio only)
+- [ ] 11.2 Duration limit (`DURATION_LIMIT`, open question 47, `content.too_long`), proven by OK, Twitch (clips) and Bilibili (separate video and audio tracks → merge); then Loom and Snapchat (a picker for stories)
+- [ ] 11.3 Cookies from a file (`COOKIE_PATH`, cobalt `processing/cookie/`: a JSON file of cookies per service, updated from `Set-Cookie` answers), proven by Reddit (OAuth token, separate audio track → merge)
+
+## Phase 12: Hard services and operations
+
+**Goal:** the remaining services, including the ones that need HLS, plus the operational items left from Phases 7 and 9.
+**Concepts:** HLS playlists (`m3u8`) and segments, an internal tunnel that feeds ffmpeg through our own server, `Range` requests in chunks, client emulation, scheduled CI jobs, Prometheus metrics.
+**Reference:** `stream/internal-hls.js`, `stream/internal.js`, `core/itunnel.js`, `services/rutube.js`, `dailymotion.js`, `soundcloud.js`, `vimeo.js`, `vk.js`, `bluesky.js`, `instagram.js`, `youtube.js`.
+
+- [ ] 12.1 HLS support and the internal tunnel for ffmpeg inputs (cobalt `core/itunnel.js`, `stream/internal.js`, `stream/internal-hls.js`: headers and 8 MB `Range` chunks in Python, retry after 403, no cookies in ffmpeg's arguments; replaces `-headers`, ADR 0014), proven by Rutube and Dailymotion
+- [ ] 12.2 SoundCloud, Vimeo, VK and Bluesky (HLS, subtitles, pickers)
+- [ ] 12.3 Instagram (several fallbacks, cookies, pickers)
+- [ ] 12.4 YouTube: research first (a library such as `yt-dlp` internals or `pytubefix` vs a port of cobalt's `youtubei.js` use) and record the choice in an ADR, then the extractor
+- [ ] 12.5 Operations: a live test suite run on a schedule (one real link per service), and Prometheus metrics (open question 54)
