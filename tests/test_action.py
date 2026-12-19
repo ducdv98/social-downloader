@@ -1745,3 +1745,19 @@ def test_decide_passes_the_style_and_keeps_plain_names_without_attributes() -> N
     plain = decide(_result(), options)
     assert isinstance(plain, RedirectPlan)
     assert plain.filename == NAME
+
+
+def test_picker_entries_keep_their_thumbnails() -> None:
+    items = (
+        MediaItem(type="photo", url=PHOTO, thumb="https://cdn.example/t1.jpg"),
+        MediaItem(type="video", url=VIDEO),
+    )
+    plan = plan_action(
+        replace(_result(), items=items),
+        "picker",
+        audio_format="mp3",
+        audio_bitrate="128",
+        convert_gif=True,
+    )
+    assert isinstance(plan, PickerPlan)
+    assert [e.thumb for e in plan.entries] == ["https://cdn.example/t1.jpg", None]

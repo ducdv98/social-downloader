@@ -14,6 +14,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from social_downloader.domain.duration import DEFAULT_DURATION_LIMIT_SECONDS
 from social_downloader.domain.ratelimit import (
     RATELIMIT_MAX,
     RATELIMIT_WINDOW_SECONDS,
@@ -54,6 +55,7 @@ class Settings(BaseSettings):
     cors_wildcard: bool = True  # env: CORS_WILDCARD
     cors_url: HttpUrl | None = None  # env: CORS_URL
     disabled_services: Annotated[frozenset[str], NoDecode] = frozenset()
+    duration_limit: int = DEFAULT_DURATION_LIMIT_SECONDS  # env: DURATION_LIMIT
     tunnel_lifespan: PositiveInt = TUNNEL_LIFESPAN_SECONDS
     max_ffmpeg_processes: PositiveInt = MAX_FFMPEG_PROCESSES
     ffmpeg_binary: Annotated[str, StringConstraints(min_length=1)] = FFMPEG_BINARY
@@ -77,6 +79,17 @@ class Settings(BaseSettings):
     jwt_expiry: PositiveInt = JWT_LIFETIME_SECONDS  # env: JWT_EXPIRY
     session_ratelimit_window: PositiveInt = SESSION_RATELIMIT_WINDOW_SECONDS
     session_ratelimit_max: PositiveInt = SESSION_RATELIMIT_MAX
+
+    @field_validator("duration_limit", mode="before")
+    @classmethod
+    def _duration_or_default(cls, value: object) -> object:
+        # cobalt: `parseInt(env.DURATION_LIMIT) || 10800`: anything that is not a
+        # positive whole number (we also drop negatives) falls back to the default.
+        try:
+            seconds = int(str(value).strip())
+        except ValueError:
+            return DEFAULT_DURATION_LIMIT_SECONDS
+        return seconds if seconds > 0 else DEFAULT_DURATION_LIMIT_SECONDS
 
     @field_validator("disabled_services", mode="before")
     @classmethod

@@ -12,6 +12,9 @@ class ErrorCode(StrEnum):
     FETCH_SHORT_LINK = "fetch.short_link"
     CONTENT_POST_UNAVAILABLE = "content.post.unavailable"
     CONTENT_POST_AGE = "content.post.age"
+    CONTENT_TOO_LONG = "content.too_long"
+    CONTENT_VIDEO_LIVE = "content.video.live"
+    AUDIO_NOT_SUPPORTED = "service.audio_not_supported"
 
 
 @dataclass(frozen=True)

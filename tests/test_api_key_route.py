@@ -48,7 +48,7 @@ from social_downloader.api.errors import error_response
 from social_downloader.api.schemas import ApiRequest, RedirectResponse, ResponseModel
 from social_downloader.domain.apikey import NO_KEY_ERRORS, ApiKey, AuthErrorCode
 from social_downloader.domain.ratelimit import Hit, rate_key
-from social_downloader.domain.url import Extracted
+from social_downloader.domain.url import SERVICES, Extracted
 
 KEY = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 OTHER_KEY = "11111111-2222-3333-4444-555555555555"
@@ -801,10 +801,7 @@ def test_instance_info_lists_the_instance_services_even_with_a_key(
     c = _start_services(start)
     response = c.get("/", headers={"authorization": _auth(ALL_KEY)})
     assert response.json()["cobalt"]["services"] == [
-        "twitter",
-        "streamable",
-        "tiktok",
-        "facebook",
+        key for key in SERVICES if key != "youtube"
     ]
 
 

@@ -142,6 +142,18 @@ export const ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
     "couldn't find anything about this post. its visibility may be limited or it may not exist. make sure your link works and try again in a few seconds!",
   ],
   [
+    'error.api.service.audio_not_supported',
+    "this service doesn't support audio extraction. try a link from another service!",
+  ],
+  [
+    'error.api.content.too_long',
+    'media you requested is too long. the duration limit on this instance is {{ limit }} minutes. try something shorter instead!',
+  ],
+  [
+    'error.api.content.video.live',
+    "this video is currently live, so i can't download it yet. wait for the live stream to finish and try again!",
+  ],
+  [
     'error.api.content.post.age',
     "this post is age-restricted, so i can't access it anonymously. try again or try a different link!",
   ],

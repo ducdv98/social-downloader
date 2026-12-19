@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 
+from social_downloader.domain.duration import limit_in_minutes
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, Extractor, ExtractResult
 from social_downloader.domain.url import Extracted
@@ -22,6 +23,15 @@ async def resolve(
         return ExtractError(
             code=extracted_result.code,
             context={"service": extracted.service, **extracted_result.context},
+        )
+
+    if (
+        isinstance(extracted_result, ExtractError)
+        and extracted_result.code == ErrorCode.CONTENT_TOO_LONG
+    ):
+        return ExtractError(
+            code=extracted_result.code,
+            context={"limit": limit_in_minutes(options.duration_limit)},
         )
 
     return extracted_result

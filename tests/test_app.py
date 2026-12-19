@@ -50,7 +50,7 @@ from social_downloader.domain.extractor import (
 from social_downloader.domain.ratelimit import Hit, RateLimitStore, rate_key
 from social_downloader.domain.store import Store
 from social_downloader.domain.tunnel import TunnelRecord
-from social_downloader.domain.url import Extracted
+from social_downloader.domain.url import SERVICES, Extracted
 from social_downloader.infra.memory_ratelimit import MemoryRateLimitStore
 from social_downloader.infra.memory_store import MemoryStore
 from social_downloader.services.tunnel import verify_tunnel
@@ -499,7 +499,7 @@ def test_instance_info_body(client: TestClient) -> None:
             "version": version("social-downloader"),
             "url": "",
             # the order of SERVICES in domain/url.py
-            "services": ["twitter", "youtube", "streamable", "tiktok", "facebook"],
+            "services": list(SERVICES),
         },
         # no git info until Phase 8; cobalt sends {} when .git is missing
         "git": {},
@@ -1429,9 +1429,7 @@ def test_instance_info_lists_only_enabled_services(
     # order stays the order of SERVICES.
     c = started(DISABLED_SERVICES="youtube,tiktok")
     assert _instance_info(c)["cobalt"]["services"] == [
-        "twitter",
-        "streamable",
-        "facebook",
+        key for key in SERVICES if key not in ("youtube", "tiktok")
     ]
 
 

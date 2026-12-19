@@ -358,7 +358,14 @@
             "title": "Service"
           },
           "limit": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
             "title": "Limit"
           }
         },

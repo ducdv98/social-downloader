@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
+from social_downloader.domain.duration import DEFAULT_DURATION_LIMIT_SECONDS
 from social_downloader.domain.errors import ExtractError
 from social_downloader.domain.filename import FilenameAttributes
 from social_downloader.domain.options import OutputAudioFormat, VideoQuality
@@ -14,6 +15,7 @@ class ExtractOptions:
     full_audio: bool
     allow_h265: bool
     subtitle_lang: str | None
+    duration_limit: int = DEFAULT_DURATION_LIMIT_SECONDS
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,7 @@ type MediaType = Literal["photo", "video", "gif"]
 class MediaItem:
     type: MediaType
     url: str
+    thumb: str | None = None
 
 
 @dataclass(frozen=True)

@@ -101,7 +101,6 @@ OPTIONAL_CASES = [
     pytest.param(PickerResponse, "audioFilename", "string", id="picker-audio-filename"),
     pytest.param(ErrorResponse, "critical", "boolean", id="error-critical"),
     pytest.param(ErrorContext, "service", "string", id="context-service"),
-    pytest.param(ErrorContext, "limit", "integer", id="context-limit"),
     pytest.param(AudioInfo, "cover", "boolean", id="audio-cover"),
     pytest.param(AudioInfo, "cropCover", "boolean", id="audio-crop-cover"),
     pytest.param(OutputInfo, "subtitles", "boolean", id="output-subtitles"),
@@ -124,6 +123,15 @@ def test_none_default_fields_are_optional_and_not_nullable(
     assert prop["type"] == json_type
     assert "anyOf" not in prop
     assert "default" not in prop
+
+
+def test_context_limit_is_an_optional_int_or_float() -> None:
+    # Minutes: 180 for the default limit, 1.5 when DURATION_LIMIT is 90 seconds.
+    schema = _schema(ErrorContext)
+    types = {variant["type"] for variant in schema["properties"]["limit"]["anyOf"]}
+
+    assert "limit" not in schema["required"]
+    assert types == {"integer", "number"}
 
 
 REF_CASES = [

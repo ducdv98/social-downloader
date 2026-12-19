@@ -17,6 +17,7 @@ TWITTER_ALLOWED_SUBDOMAINS = frozenset({"mobile", "www", ""})
 YOUTUBE_WATCH_PREFIXES = frozenset({"shorts", "live"})
 
 QUERY_WHITELIST: dict[str, str] = {
+    "bilibili": "p",
     "twitter": "post_id",
     "youtube": "v",
 }
@@ -130,6 +131,64 @@ SERVICES: dict[str, ServiceConfig] = {
         tester=_facebook_tester,
         subdomains=frozenset({"web", "m"}),
     ),
+    "bilibili": ServiceConfig(
+        patterns=_patterns(
+            "video/:comId",
+            "video/:comId?p=:partId",
+            "_shortLink/:comShortLink",
+            "_tv/:lang/video/:tvId",
+            "_tv/video/:tvId",
+        ),
+        tester=lambda pattern: (
+            (
+                "comId" in pattern
+                and len(pattern["comId"]) <= 12
+                and len(pattern.get("partId", "")) <= 3
+            )
+            or ("comShortLink" in pattern and len(pattern["comShortLink"]) <= 16)
+            or ("tvId" in pattern and len(pattern["tvId"]) <= 24)
+        ),
+        subdomains=frozenset({"m"}),
+    ),
+    "loom": ServiceConfig(
+        patterns=_patterns("share/:id", "embed/:id"),
+        tester=lambda pattern: "id" in pattern and len(pattern["id"]) <= 32,
+    ),
+    "snapchat": ServiceConfig(
+        patterns=_patterns(
+            ":shortLink",
+            "spotlight/:spotlightId",
+            "add/:username/:storyId",
+            "u/:username/:storyId",
+            "add/:username",
+            "u/:username",
+            "t/:shortLink",
+            "o/:spotlightId",
+        ),
+        tester=lambda pattern: (
+            (
+                "username" in pattern
+                and len(pattern["username"]) <= 32
+                and len(pattern.get("storyId", "")) <= 255
+            )
+            or ("spotlightId" in pattern and len(pattern["spotlightId"]) <= 255)
+            or ("shortLink" in pattern and len(pattern["shortLink"]) <= 16)
+        ),
+        subdomains=frozenset({"t", "story"}),
+    ),
+    "twitch": ServiceConfig(
+        patterns=_patterns(":channel/clip/:clip"),
+        tester=lambda pattern: (
+            "channel" in pattern and 0 < len(pattern.get("clip", "")) <= 100
+        ),
+        tld="tv",
+        subdomains=frozenset({"clips", "m"}),
+    ),
+    "ok": ServiceConfig(
+        patterns=_patterns("video/:id", "videoembed/:id"),
+        tester=lambda pattern: "id" in pattern and len(pattern["id"]) <= 16,
+        tld="ru",
+    ),
     "pinterest": ServiceConfig(
         patterns=_patterns("pin/:id", "pin/:id/:garbage", "url_shortener/:shortLink"),
         tester=lambda pattern: (
@@ -212,6 +271,18 @@ def alias_url(url: str) -> str:
 
     if host == "youtu.be" and len(segments) >= 2 and segments[1]:
         return _youtube_watch_url(segments[1])
+
+    if host == "b23.tv" and len(segments) == 2 and segments[1]:
+        return f"https://bilibili.com/_shortLink/{segments[1]}"
+
+    if host == "clips.twitch.tv" and len(segments) >= 2 and segments[1]:
+        return f"https://twitch.tv/_/clip/{segments[1]}"
+
+    if extracted_url.domain == "bilibili" and extracted_url.suffix == "tv":
+        return f"https://bilibili.com/_tv{parts.path}"
+
+    if extracted_url.domain == "loom" and len(segments[-1]) > 32:
+        return urlunsplit(parts._replace(path=f"/share/{segments[-1][-32:]}"))
 
     if host == "pin.it" and len(segments) == 2 and segments[1]:
         return f"https://pinterest.com/url_shortener/{quote(segments[1], safe='')}"

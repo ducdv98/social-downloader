@@ -158,7 +158,8 @@ class LocalProcessingResponse(ResponseModel):
 
 class ErrorContext(ResponseModel):
     service: str | None = None
-    limit: int | None = None
+    # A whole number stays an int ("limit": 180), 1.5 minutes is a float, like cobalt.
+    limit: int | float | None = None
 
 
 class ErrorInfo(ResponseModel):

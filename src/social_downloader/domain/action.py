@@ -68,6 +68,7 @@ class PickerEntry:
     type: MediaType
     url: str
     processing: PickerProcessing | None = None  # None means a direct link
+    thumb: str | None = None
 
 
 @dataclass(frozen=True)
@@ -86,13 +87,15 @@ _EXTRA_PROCESSING: frozenset[ProcessingType] = frozenset(
 def _picker_entry(item: MediaItem, *, convert_gif: bool) -> PickerEntry:
     match item.type:
         case "photo":
-            return PickerEntry(type="photo", url=item.url)
+            return PickerEntry(type="photo", url=item.url, thumb=item.thumb)
         case "video":
-            return PickerEntry(type="video", url=item.url)
+            return PickerEntry(type="video", url=item.url, thumb=item.thumb)
         case "gif":
             if convert_gif:
-                return PickerEntry(type="gif", url=item.url, processing="gif")
-            return PickerEntry(type="video", url=item.url)
+                return PickerEntry(
+                    type="gif", url=item.url, processing="gif", thumb=item.thumb
+                )
+            return PickerEntry(type="video", url=item.url, thumb=item.thumb)
         case _:
             assert_never(item.type)
 

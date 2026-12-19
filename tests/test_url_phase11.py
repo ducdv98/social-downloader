@@ -55,6 +55,84 @@ OK_CASES = [
         {"id": "7777", "subdomain": "bob"},
         id="tumblr blog subdomain",
     ),
+    pytest.param(
+        "https://ok.ru/video/123456789",
+        "ok",
+        {"id": "123456789"},
+        id="ok video",
+    ),
+    pytest.param(
+        "https://www.bilibili.com/video/BV1xx411c7mD?p=2&spm=1",
+        "bilibili",
+        {"comId": "BV1xx411c7mD", "partId": "2"},
+        id="bilibili part, other query dropped",
+    ),
+    pytest.param(
+        "https://www.bilibili.com/video/BV1xx411c7mD",
+        "bilibili",
+        {"comId": "BV1xx411c7mD"},
+        id="bilibili video",
+    ),
+    pytest.param(
+        "https://b23.tv/abcDEF",
+        "bilibili",
+        {"comShortLink": "abcDEF"},
+        id="b23.tv short link",
+    ),
+    pytest.param(
+        "https://www.bilibili.tv/en/video/4789",
+        "bilibili",
+        {"lang": "en", "tvId": "4789"},
+        id="bilibili.tv with language",
+    ),
+    pytest.param(
+        "https://www.bilibili.tv/video/4789",
+        "bilibili",
+        {"tvId": "4789"},
+        id="bilibili.tv",
+    ),
+    pytest.param(
+        "https://clips.twitch.tv/SomeClip-abc",
+        "twitch",
+        {"channel": "_", "clip": "SomeClip-abc"},
+        id="clips.twitch.tv alias",
+    ),
+    pytest.param(
+        "https://www.twitch.tv/streamer/clip/SomeClip-abc?filter=clips",
+        "twitch",
+        {"channel": "streamer", "clip": "SomeClip-abc"},
+        id="twitch.tv clip",
+    ),
+    pytest.param(
+        "https://www.loom.com/share/" + "a" * 32,
+        "loom",
+        {"id": "a" * 32},
+        id="loom share",
+    ),
+    pytest.param(
+        "https://www.loom.com/share/some-title-" + "b" * 32,
+        "loom",
+        {"id": "b" * 32},
+        id="loom share with a title in front of the id",
+    ),
+    pytest.param(
+        "https://www.snapchat.com/spotlight/W7_abc",
+        "snapchat",
+        {"spotlightId": "W7_abc"},
+        id="snapchat spotlight",
+    ),
+    pytest.param(
+        "https://www.snapchat.com/add/bob/story1",
+        "snapchat",
+        {"username": "bob", "storyId": "story1"},
+        id="snapchat story",
+    ),
+    pytest.param(
+        "https://t.snapchat.com/AbCd",
+        "snapchat",
+        {"shortLink": "AbCd"},
+        id="snapchat short link",
+    ),
 ]
 
 

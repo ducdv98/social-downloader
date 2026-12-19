@@ -143,9 +143,9 @@ def _picker_response(plan: PickerPlan) -> tuple[int, ResponseModel]:
     items: list[PickerItem] = []
     for entry in plan.entries:
         if entry.processing == "gif":
-            items.append(PickerItem(type="video", url=entry.url))
+            items.append(PickerItem(type="video", url=entry.url, thumb=entry.thumb))
         else:
-            items.append(PickerItem(type=entry.type, url=entry.url))
+            items.append(PickerItem(type=entry.type, url=entry.url, thumb=entry.thumb))
     return 200, PickerResponse(picker=items)
 
 
@@ -240,6 +240,7 @@ def get_resolver(
             subtitle_lang=None
             if request.subtitle_lang == "none"
             else request.subtitle_lang,
+            duration_limit=settings.duration_limit,
         )
 
         result = await resolve(extracted, extract_options, extractors)
