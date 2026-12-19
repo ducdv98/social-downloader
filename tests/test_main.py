@@ -425,6 +425,38 @@ def test_serve_several_workers_through_the_supervisor(
     assert supervisor.multiprocess_args == (config, [supervisor.socket])
 
 
+def test_the_workers_start_with_a_metrics_directory(
+    supervisor: FakeSupervisor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Spawned workers inherit PROMETHEUS_MULTIPROC_DIR, so their counters go to files
+    # that /metrics adds up (ADR 0043). The directory is gone when serving ends.
+    seen: list[str | None] = []
+
+    class Spy:
+        def __init__(
+            self, config: uvicorn.Config, sockets: list[socket.socket]
+        ) -> None:
+            pass
+
+        def run(self) -> None:
+            seen.append(os.environ.get("PROMETHEUS_MULTIPROC_DIR"))
+
+    monkeypatch.setattr(main_module, "Multiprocess", Spy)
+    monkeypatch.delenv("PROMETHEUS_MULTIPROC_DIR", raising=False)
+    main_module.serve(_config(workers=2))
+    assert seen[0] is not None
+    assert not Path(seen[0]).exists()
+    assert "PROMETHEUS_MULTIPROC_DIR" not in os.environ
+
+
+def test_one_worker_needs_no_metrics_directory(
+    supervisor: FakeSupervisor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PROMETHEUS_MULTIPROC_DIR", raising=False)
+    main_module.serve(_config(workers=1))
+    assert "PROMETHEUS_MULTIPROC_DIR" not in os.environ
+
+
 def test_serve_one_worker_on_our_socket(supervisor: FakeSupervisor) -> None:
     # One worker uses the same socket, so the option never depends on
     # asyncio's proto check.

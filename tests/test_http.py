@@ -236,6 +236,12 @@ def test_service_headers_table() -> None:
         "bilibili": {"referer": "https://www.bilibili.com/"},
         "tiktok": {"referer": "https://www.tiktok.com/"},
         "vk": {"user-agent": VK_CLIENT_AGENT},
+        "youtube": {
+            "accept": "*/*",
+            "origin": "https://www.youtube.com",
+            "referer": "https://www.youtube.com",
+            "dnt": "?1",
+        },
     }
 
 

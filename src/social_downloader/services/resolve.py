@@ -6,7 +6,7 @@ from social_downloader.domain.extractor import ExtractOptions, Extractor, Extrac
 from social_downloader.domain.url import Extracted
 
 _SERVICE_CONTEXT_CODES = frozenset(
-    {ErrorCode.FETCH_FAIL, ErrorCode.CONTENT_VIDEO_UNAVAILABLE}
+    {ErrorCode.FETCH_FAIL, ErrorCode.CONTENT_VIDEO_UNAVAILABLE, ErrorCode.FETCH_RATE}
 )
 
 

@@ -182,6 +182,26 @@ export const ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
     "couldn't get anything about this post because it's from a private account. try a different link!",
   ],
   [
+    'error.api.fetch.rate',
+    "the processing instance got rate limited by {{ service }}. try again in a few seconds!",
+  ],
+  [
+    'error.api.youtube.no_matching_format',
+    "youtube didn't return any acceptable formats. cobalt may not support them or they're re-encoding on youtube's side. try again a bit later, but if this issue sticks, please report it!",
+  ],
+  [
+    'error.api.youtube.login',
+    "couldn't get this video because youtube asked the processing instance to prove that it's not a bot. try again in a few seconds, but if it still doesn't work, please report this issue!",
+  ],
+  [
+    'error.api.youtube.api_error',
+    "youtube updated something about its api and i couldn't get any info about this video. try again in a few seconds, but if this issue sticks, please report it!",
+  ],
+  [
+    'error.api.youtube.drm',
+    "this youtube video is protected by widevine DRM, so i can't download it. try a different link!",
+  ],
+  [
     'error.api.content.post.age',
     "this post is age-restricted, so i can't access it anonymously. try again or try a different link!",
   ],

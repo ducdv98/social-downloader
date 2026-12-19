@@ -23,6 +23,7 @@ from social_downloader.extractors.twitch import TwitchExtractor
 from social_downloader.extractors.twitter import TwitterExtractor
 from social_downloader.extractors.vimeo import VimeoExtractor
 from social_downloader.extractors.vk import VkExtractor
+from social_downloader.extractors.youtube import YoutubeExtractor
 from social_downloader.infra.cookies import CookieStore
 
 
@@ -49,6 +50,7 @@ def build_registry(
         "soundcloud": SoundCloudExtractor(client),
         "vimeo": VimeoExtractor(client),
         "vk": VkExtractor(client),
+        "youtube": YoutubeExtractor(client, cookie_store),
         "bsky": BlueskyExtractor(client),
         "instagram": InstagramExtractor(client, cookie_store),
     }

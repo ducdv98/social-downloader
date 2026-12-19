@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     ffmpeg_binary: Annotated[str, StringConstraints(min_length=1)] = FFMPEG_BINARY
     rate_salt: SecretStr | None = None
     tunnel_hmac_key: SecretStr | None = None
+    metrics_token: SecretStr | None = None  # env: METRICS_TOKEN
     api_redis_url: Annotated[RedisDsn | None, Field(repr=False)] = (
         None  # env: API_REDIS_URL
     )
@@ -108,7 +109,7 @@ class Settings(BaseSettings):
             raise ValueError(f"unknown services: {sorted(unknown)}")
         return value
 
-    @field_validator("tunnel_hmac_key", "rate_salt", mode="after")
+    @field_validator("tunnel_hmac_key", "rate_salt", "metrics_token", mode="after")
     @classmethod
     def _long_enough(cls, value: SecretStr | None) -> SecretStr | None:
         if (

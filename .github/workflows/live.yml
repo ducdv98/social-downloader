@@ -1,0 +1,41 @@
+name: Live services
+
+# Asks every supported service for one real link. It is not part of the pull request
+# checks: a service changing its site must not block a merge. The report lists the
+# services that broke (failed) and the ones this runner can't reach (skipped).
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Ask the services
+        run: |
+          set +e
+          uv run pytest -m live -rA --tb=line -p no:cacheprovider | tee live.txt
+          status=${PIPESTATUS[0]}
+          {
+            echo '### Live services'
+            echo '```'
+            grep -E '^(FAILED|SKIPPED|PASSED)|passed|failed' live.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status

@@ -24,6 +24,22 @@ uv run pytest                 # tests
 
 The same checks run in CI on every push to `main` and every pull request.
 
+### Live tests
+
+`tests/live/` asks the real services, one link each, through the whole app. They are off
+by default (`-m 'not live'` in `pyproject.toml`), because a service changing its site is
+not a bug in our code and must not block a pull request.
+
+```sh
+uv run pytest -m live -rA     # every service; the id of each row is the service key
+uv run pytest -m live -k vimeo
+```
+
+A service that answers with a "blocked or not logged in" code on this machine (YouTube's
+bot check, Reddit's OAuth, Newgrounds' challenge) is reported as skipped with the code.
+`.github/workflows/live.yml` runs them every day and on demand; to add a service, add one
+row to `LIVE_LINKS`. The YouTube extractor needs a JavaScript runtime (`deno` or `node`).
+
 ## Web client
 
 An Angular 22 client in `web/`: paste a link, get the file, the same way cobalt's web app uses its API. It talks to the API over HTTP only, and imports no Python code. Requires Node 24 and pnpm 10. See ADR 0032.

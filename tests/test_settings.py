@@ -433,7 +433,7 @@ def test_every_service_can_be_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
 # typo leaves the service on without a word.
 UNKNOWN_SERVICE_CASES = [
     pytest.param("tiktk", "tiktk", id="typo"),
-    pytest.param("tiktok,instagram", "instagram", id="not ported yet"),
+    pytest.param("tiktok,myspace", "myspace", id="never ported"),
     # Service keys are lowercase and matched exactly, like cobalt's.
     pytest.param("TikTok", "TikTok", id="wrong case"),
     # NoDecode: JSON is not a second accepted format, only the comma list is.

@@ -10,6 +10,7 @@ from uvicorn.supervisors import Multiprocess
 from social_downloader.api.app import app
 from social_downloader.api.settings import Settings
 from social_downloader.infra.logs import configure_logging
+from social_downloader.infra.metrics import multiprocess_directory
 
 APP_FACTORY: Final = "social_downloader.__main__:create_worker_app"
 
@@ -40,7 +41,9 @@ def bind_listener(config: uvicorn.Config) -> socket.socket:
 def serve(config: uvicorn.Config) -> None:
     sock = bind_listener(config)
     if config.workers > 1:
-        Multiprocess(config, sockets=[sock]).run()
+        # Each worker counts into its own file; /metrics adds them up (ADR 0043).
+        with multiprocess_directory():
+            Multiprocess(config, sockets=[sock]).run()
         return
     server = uvicorn.Server(config)
     try:

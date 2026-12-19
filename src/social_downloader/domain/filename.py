@@ -51,6 +51,8 @@ class FilenameAttributes:
     resolution: str | None = None
     quality_label: str | None = None
     extension: str = "mp4"
+    youtube_format: str | None = None  # the codec family: h264, vp9 or av1
+    youtube_dub_name: str | None = None  # the language of a dubbed audio track
 
 
 def sanitize_string(text: str) -> str:
@@ -80,9 +82,15 @@ def create_filename(
         classic_tags.append(attributes.resolution)
     if attributes.quality_label:
         basic_tags.append(attributes.quality_label)
+    if attributes.youtube_format:
+        classic_tags.append(attributes.youtube_format)
+        basic_tags.append(attributes.youtube_format)
     if is_audio_muted:
         classic_tags.append("mute")
         basic_tags.append("mute")
+    elif attributes.youtube_dub_name:
+        classic_tags.append(attributes.youtube_dub_name)
+        basic_tags.append(attributes.youtube_dub_name)
 
     match style:
         case "basic":

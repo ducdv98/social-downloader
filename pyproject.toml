@@ -12,12 +12,14 @@ dependencies = [
     "cryptography>=51.0.1",
     "fastapi>=0.165.0",
     "httpx>=0.29.0",
+    "prometheus-client>=0.27.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "redis>=8.2.0",
     "structlog>=26.1.0",
     "tldextract>=5.4.0",
     "uvicorn>=0.54.0",
+    "yt-dlp[default]>=2026.12.12",
 ]
 
 [project.scripts]
@@ -37,8 +39,16 @@ dev = [
     "ruff>=0.17.6",
 ]
 
+[tool.pytest.ini_options]
+markers = ["live: asks the real services; off by default, run with `pytest -m live`"]
+addopts = "-m 'not live'"
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.mypy]
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["yt_dlp", "yt_dlp.*"]
+ignore_missing_imports = true

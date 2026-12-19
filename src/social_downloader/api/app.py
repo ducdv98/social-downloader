@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import hmac
 import re
 import secrets
 import time
@@ -15,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
+from social_downloader.api import observe
 from social_downloader.api.cors import SettingsCorsMiddleware
 from social_downloader.api.errors import (
     ApiErrorCode,
@@ -81,6 +83,7 @@ from social_downloader.domain.store import Store
 from social_downloader.domain.tunnel import TunnelRecord, TunnelRejected
 from social_downloader.domain.url import SERVICES, Extracted, extract, normalize_url
 from social_downloader.extractors.registry import build_registry
+from social_downloader.infra import metrics
 from social_downloader.infra.cookies import CookieStore
 from social_downloader.infra.crypto import HMAC_KEY_MIN_BYTES
 from social_downloader.infra.ffmpeg import FfmpegSlots
@@ -133,6 +136,16 @@ def _json(status: int, body: ResponseModel) -> JSONResponse:
     return JSONResponse(
         status_code=status, content=body.model_dump(mode="json", exclude_none=True)
     )
+
+
+def _answered(service: str | None, answer: tuple[int, ResponseModel]) -> JSONResponse:
+    """The JSON answer of POST /, counted for the metrics (ADR 0043)."""
+    status, body = answer
+    if isinstance(body, ErrorResponse):
+        observe.answer(service, "error", body.error.code)
+    else:
+        observe.answer(service, str(getattr(body, "status", "unknown")))
+    return _json(status, body)
 
 
 def _now_ms() -> int:
@@ -295,6 +308,7 @@ def get_resolver(
                 now_ms=_now_ms(),
                 lifespan_seconds=settings.tunnel_lifespan,
             )
+            observe.tunnel_created(plan.processing)
             return 200, TunnelResponse(url=url, filename=plan.filename)
         return error_response(ApiErrorCode.TUNNEL_UNSUPPORTED)
 
@@ -403,6 +417,7 @@ async def _rate_limit(
     headers = rate_limit_headers(decision, rule.window_seconds)
 
     if not decision.allowed:
+        observe.rate_limited(rule.name)
         response: Response
         match rule.name:
             case "api" | "session":
@@ -541,12 +556,17 @@ async def process(
         )
 
     except ValueError:
-        return _json(*error_response(ErrorCode.LINK_INVALID))
+        return _answered(None, error_response(ErrorCode.LINK_INVALID))
 
     if isinstance(extracted_result, ExtractError):
-        return _json(*error_response(extracted_result.code, extracted_result.context))
+        return _answered(
+            extracted_result.context.get("service"),
+            error_response(extracted_result.code, extracted_result.context),
+        )
 
-    return _json(*await resolver(request, extracted_result))
+    return _answered(
+        extracted_result.service, await resolver(request, extracted_result)
+    )
 
 
 @app.post(
@@ -584,6 +604,58 @@ async def create_session(
     return _json(200, SessionResponse(token=token.token, exp=token.exp))
 
 
+async def _serve_tunnel(
+    request: Request,
+    client: httpx.AsyncClient,
+    store: Store,
+    hmac_key: bytes,
+    slots: FfmpegSlots,
+    internal: InternalTunnel,
+    settings: Settings,
+) -> tuple[Response, str]:
+    """The answer of GET /tunnel and the stage it came from (a metrics label)."""
+    query = dict(request.query_params)
+    if has_valid_shape(query) and query.get("p"):
+        return Response(status_code=200), "probe"
+
+    result = await verify_tunnel(
+        query, store=store, hmac_key=hmac_key, now_ms=_now_ms()
+    )
+    if isinstance(result, TunnelRejected):
+        return Response(status_code=result.status), "rejected"
+    processing = result.plan.processing
+    match processing:
+        case "proxy":
+            response = await proxy(client, result, request.headers.get("range"))
+        case "merge" | "remux" | "mute":
+            response = await remux(
+                client,
+                result,
+                slots=slots,
+                internal=internal,
+                binary=settings.ffmpeg_binary,
+            )
+        case "audio":
+            response = await convert_audio(
+                client,
+                result,
+                slots=slots,
+                internal=internal,
+                binary=settings.ffmpeg_binary,
+            )
+        case "gif":
+            response = await convert_gif(
+                client,
+                result,
+                slots=slots,
+                internal=internal,
+                binary=settings.ffmpeg_binary,
+            )
+        case _:
+            assert_never(processing)
+    return response, processing
+
+
 @app.get("/tunnel")
 async def tunnel(
     request: Request,
@@ -594,44 +666,31 @@ async def tunnel(
     internal: Annotated[InternalTunnel, Depends(get_internal_tunnel)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Response:
-    query = dict(request.query_params)
-    if has_valid_shape(query) and query.get("p"):
-        return Response(status_code=200)
-
-    result = await verify_tunnel(
-        query, store=store, hmac_key=hmac_key, now_ms=_now_ms()
+    response, stage = await _serve_tunnel(
+        request, client, store, hmac_key, slots, internal, settings
     )
-    if isinstance(result, TunnelRejected):
-        return Response(status_code=result.status)
-    match result.plan.processing:
-        case "proxy":
-            return await proxy(client, result, request.headers.get("range"))
-        case "merge" | "remux" | "mute":
-            return await remux(
-                client,
-                result,
-                slots=slots,
-                internal=internal,
-                binary=settings.ffmpeg_binary,
-            )
-        case "audio":
-            return await convert_audio(
-                client,
-                result,
-                slots=slots,
-                internal=internal,
-                binary=settings.ffmpeg_binary,
-            )
-        case "gif":
-            return await convert_gif(
-                client,
-                result,
-                slots=slots,
-                internal=internal,
-                binary=settings.ffmpeg_binary,
-            )
-        case _:
-            assert_never(result.plan.processing)
+    observe.tunnel_answered(stage, response.status_code)
+    return response
+
+
+@app.get("/metrics", include_in_schema=False)
+async def prometheus_metrics(
+    request: Request, settings: Annotated[Settings, Depends(get_settings)]
+) -> Response:
+    """Prometheus text, for a scraper that sends `Authorization: Bearer <token>`.
+
+    Off (404) when `METRICS_TOKEN` is not set, so a default install exposes nothing.
+    """
+    if settings.metrics_token is None:
+        return Response(status_code=404)
+    expected = settings.metrics_token.get_secret_value().encode()
+    scheme, _, supplied = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(
+        supplied.strip().encode(), expected
+    ):
+        return Response(status_code=401, headers={"www-authenticate": "Bearer"})
+    body, content_type = metrics.render()
+    return Response(content=body, media_type=content_type)
 
 
 @app.get("/", responses={200: {"model": InstanceInfoResponse}})

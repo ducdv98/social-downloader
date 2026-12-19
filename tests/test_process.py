@@ -15,7 +15,7 @@ import pytest
 import respx
 from fastapi.testclient import TestClient
 
-from social_downloader.api.app import app
+from social_downloader.api.app import app, get_extractors
 
 FIXTURES = Path(__file__).parent / "fixtures" / "streamable"
 RECORDED: dict[str, Any] = json.loads((FIXTURES / "p9cln4.json").read_text())
@@ -115,10 +115,15 @@ def test_no_usable_file_gives_fetch_fail_with_service(client: TestClient) -> Non
 
 
 def test_service_without_extractor(client: TestClient) -> None:
-    # youtube links route (Phase 1) but no youtube extractor exists yet.
+    # Every service has an extractor now, so the registry is emptied for this test:
+    # the link routes (Phase 1) but nothing can answer it.
     # respx with no routes: any request to the internet would fail the test.
-    with respx.mock:
-        response = _post(client, url="https://youtube.com/watch?v=dQw4w9WgXcQ")
+    app.dependency_overrides[get_extractors] = lambda: {}
+    try:
+        with respx.mock:
+            response = _post(client, url="https://youtube.com/watch?v=dQw4w9WgXcQ")
+    finally:
+        app.dependency_overrides.clear()
     assert response.status_code == 400
     assert response.json() == _error("service.unsupported")
 

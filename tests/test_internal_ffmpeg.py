@@ -58,6 +58,10 @@ def _make_files(directory: Path) -> None:
         "-c:v", "mpeg4", "-c:a", "aac", "-t", "2", str(directory / "av.mp4"),
     )  # fmt: skip
 
+    # Separate tracks, as YouTube serves them (no index problem: the video is MP4).
+    _ffmpeg(*video, "-c:v", "mpeg4", "-t", "2", str(directory / "v.mp4"))
+    _ffmpeg(*audio, "-c:a", "aac", "-t", "2", str(directory / "a.m4a"))
+
     hls = directory / "hls"
     hls.mkdir()
     _ffmpeg(*video, *audio, "-map", "0:v", "-map", "1:a", "-c:v", "mpeg2video",

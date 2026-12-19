@@ -21,6 +21,11 @@ class ErrorCode(StrEnum):
     CONTENT_REGION = "content.region"
     CONTENT_PAID = "content.paid"
     CONTENT_POST_PRIVATE = "content.post.private"
+    FETCH_RATE = "fetch.rate"
+    YOUTUBE_NO_MATCHING_FORMAT = "youtube.no_matching_format"
+    YOUTUBE_LOGIN = "youtube.login"
+    YOUTUBE_API_ERROR = "youtube.api_error"
+    YOUTUBE_DRM = "youtube.drm"
     AUDIO_NOT_SUPPORTED = "service.audio_not_supported"
 
 
