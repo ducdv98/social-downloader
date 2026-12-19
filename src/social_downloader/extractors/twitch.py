@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from social_downloader.domain.duration import is_too_long
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import (
     ExtractOptions,
@@ -108,7 +109,7 @@ class TwitchExtractor:
         if clip is None:
             return ExtractError(ErrorCode.FETCH_EMPTY)
 
-        if clip.durationSeconds > options.duration_limit:
+        if is_too_long(clip.durationSeconds, options.duration_limit):
             return ExtractError(ErrorCode.CONTENT_TOO_LONG)
         if not clip.videoQualities or clip.broadcaster is None:
             return ExtractError(ErrorCode.FETCH_EMPTY)

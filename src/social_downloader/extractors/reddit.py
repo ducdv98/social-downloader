@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from social_downloader.domain.duration import is_too_long
 from social_downloader.domain.errors import ErrorCode, ExtractError
 from social_downloader.domain.extractor import ExtractOptions, ExtractResult
 from social_downloader.extractors.redirect import resolve_redirecting_url
@@ -148,7 +149,7 @@ class RedditExtractor:
         video = _dig(post, "secure_media", "reddit_video")
         if not isinstance(video, dict):
             return ExtractError(ErrorCode.FETCH_EMPTY)
-        if float(video.get("duration") or 0) > options.duration_limit:
+        if is_too_long(float(video.get("duration") or 0), options.duration_limit):
             return ExtractError(ErrorCode.CONTENT_TOO_LONG)
         fallback = video.get("fallback_url")
         if not isinstance(fallback, str):
