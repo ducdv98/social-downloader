@@ -138,3 +138,15 @@ def test_the_last_writer_wins_on_the_same_cookie(tmp_path: Path) -> None:
         store.update_values(handle, {"access_token": token})
         store.flush()
     assert _read(path) == {"reddit": [f"{REDDIT}; access_token=2"]}
+
+
+def test_a_corrupt_file_is_not_overwritten_by_a_flush(tmp_path: Path) -> None:
+    path = _write(tmp_path / "c.json", {"reddit": [REDDIT], "twitter": ["a=1"]})
+    store = CookieStore.load(path)
+    handle = store.get("reddit")
+    assert handle is not None
+    store.update_values(handle, {"access_token": "t"})
+    path.write_text("{half written")
+    assert store.flush() is False
+    assert path.read_text() == "{half written"
+    assert store.dirty is True

@@ -141,7 +141,9 @@ class TwitchExtractor:
             }
         )
         title = clip.title.strip()
-        curator = clip.curator.login if clip.curator else "undefined"
+        author = clip.broadcaster.login
+        if clip.curator:
+            author += f", clipped by {clip.curator.login}"
         return ExtractResult(
             url=f"{chosen.sourceURL}?{signed}",
             filename=f"twitchclip_{clip.id}_{chosen.quality}p.mp4",
@@ -151,7 +153,7 @@ class TwitchExtractor:
                 service="twitch",
                 id=clip.id,
                 title=title,
-                author=f"{clip.broadcaster.login}, clipped by {curator}",
+                author=author,
                 quality_label=f"{chosen.quality}p",
             ),
         )

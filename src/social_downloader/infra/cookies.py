@@ -152,11 +152,22 @@ def _split(
 
 
 def _read_object(path: Path) -> dict[str, Any]:
+    """The file's object; {} when it is missing. Raises OSError when it is unreadable.
+
+    A file that exists but doesn't parse must not be replaced by our few changes:
+    that would erase the operator's other cookies.
+    """
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return {}
-    return raw if isinstance(raw, dict) else {}
+    try:
+        raw = json.loads(text)
+    except ValueError as error:
+        raise OSError(f"{path} is not valid JSON") from error
+    if not isinstance(raw, dict):
+        raise OSError(f"{path} does not hold a JSON object")
+    return raw
 
 
 @contextlib.contextmanager
