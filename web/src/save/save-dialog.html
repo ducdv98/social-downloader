@@ -44,6 +44,9 @@
       @if (d.percent !== null) {
         <p uiDialogDescription>{{ d.percent }}%</p>
       }
+      <div class="buttons">
+        <button uiDialogClose type="button">cancel</button>
+      </div>
     } @else if (d?.kind === 'saving') {
       <h2 uiDialogTitle>choose how to save</h2>
       <p uiDialogDescription>

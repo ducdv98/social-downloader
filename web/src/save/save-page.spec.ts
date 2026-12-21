@@ -8,6 +8,9 @@ import { Downloader } from './download';
 import type { ApiRequest, ApiResponse, InstanceInfo } from '../api/contract';
 import { TurnstileService } from '../auth/turnstile.service';
 import { MAX_LINK_LENGTH } from './link';
+import { LOCAL_ERROR_CODES } from './local/error-codes';
+import { type LocalEvent, LocalProcessingError, LocalProcessor } from './local/local-processor';
+import { ERROR_MESSAGES } from './errors';
 import { SavePage } from './save-page';
 import { RESET_DELAY_MS } from './save-state';
 
@@ -98,6 +101,7 @@ class FakeDownloader {
   }
 }
 
+let localEvents: Subject<LocalEvent>;
 let api: FakeApi;
 let downloader: FakeDownloader;
 let storage: Map<string, string>;
@@ -201,6 +205,7 @@ function setUrl(url: string): void {
 beforeEach(() => {
   vi.useFakeTimers();
   setUrl('/');
+  localEvents = new Subject<LocalEvent>();
   api = new FakeApi();
   downloader = new FakeDownloader();
   storage = new Map();
@@ -211,6 +216,7 @@ beforeEach(() => {
       { provide: PlatformLocation, useClass: BrowserPlatformLocation },
       { provide: APP_BASE_HREF, useValue: '/' },
       { provide: ApiService, useValue: api },
+      { provide: LocalProcessor, useValue: { process: () => localEvents } },
       { provide: Downloader, useValue: downloader },
       // Only the Storage methods SettingsService calls; jsdom's localStorage stays untouched.
       {
@@ -730,6 +736,63 @@ describe('SavePage: downloads and dialogs', () => {
     await fixture.whenStable();
     render();
   }
+
+  async function beginProcessing(): Promise<void> {
+    api.answer({
+      status: 'local-processing',
+      type: 'remux',
+      service: 'test',
+      tunnel: [TUNNEL_URL],
+      output: { type: 'video/mp4', filename: 'a.mp4' },
+    });
+    localEvents.next({ kind: 'progress', stage: 'download', percent: null });
+    render();
+    await fixture.whenStable();
+  }
+
+  it.each(['cancel', 'Escape'])('stops processing immediately on %s', async (action) => {
+    await beginProcessing();
+    expect(localEvents.observed).toBe(true);
+    if (action === 'cancel') {
+      dialogContent()?.querySelector<HTMLButtonElement>('[data-slot="dialog-close"]')?.click();
+    } else {
+      dialogContent()?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+    }
+    render();
+    expect(localEvents.observed).toBe(false);
+    expect(fixture.componentInstance['dialog']()).toBeNull();
+    expect(buttonText()).toBe('>>');
+    expect(input().disabled).toBe(false);
+  });
+
+  it('cancels processing when the page is destroyed', async () => {
+    await beginProcessing();
+    fixture.destroy();
+    expect(localEvents.observed).toBe(false);
+    expect(fixture.componentInstance['dialog']()).toBeNull();
+  });
+
+  it.each(LOCAL_ERROR_CODES)(
+    'shows the processor error %s until the page can retry',
+    async (code) => {
+      await beginProcessing();
+      localEvents.error(new LocalProcessingError(code));
+      render();
+      expect(dialogTitle()).toBe("couldn't save");
+      expect(dialogContent()?.querySelector('.message')?.textContent?.trim()).toBe(
+        ERROR_MESSAGES.get(code),
+      );
+      await vi.advanceTimersByTimeAsync(RESET_DELAY_MS - 1);
+      render();
+      expect(buttonText()).toBe('!!');
+      await vi.advanceTimersByTimeAsync(1);
+      render();
+      expect(buttonText()).toBe('>>');
+      expect(input().disabled).toBe(false);
+    },
+  );
 
   it('opens a redirect without a dialog', async () => {
     await answer(REDIRECT);

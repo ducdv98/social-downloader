@@ -34,3 +34,5 @@ self.onmessage = async ({ data }: MessageEvent<{ url: string }>) => {
     send({ error: 'queue.fetch.network' });
   }
 };
+
+send({ ready: true });

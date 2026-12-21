@@ -4,7 +4,21 @@ import { openStorage, retype } from './storage';
 import type { ConvertProgress, ConvertRequest } from './worker-messages';
 
 interface Probe {
+  streams?: readonly { codec_type?: string }[];
   format?: { duration?: string };
+}
+
+export function missingAudioChannel(
+  fileCount: number,
+  outputType: string,
+  streams: Probe['streams'],
+): boolean {
+  return (
+    fileCount === 1 &&
+    outputType.startsWith('audio') &&
+    streams?.length === 1 &&
+    streams[0].codec_type !== 'audio'
+  );
 }
 
 // Import the published ESM loader by URL so its own dynamic imports resolve
@@ -51,6 +65,7 @@ export class LibAVWrapper {
         '-print_format',
         'json',
         '-show_format',
+        '-show_streams',
         'input',
         '-o',
         'probe.json',

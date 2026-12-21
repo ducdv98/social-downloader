@@ -37,18 +37,24 @@ function run(input = job) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers();
   FakeWorker.workers = [];
   vi.stubGlobal('Worker', FakeWorker);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 it('downloads, converts, and saves the named and typed result', () => {
   const { events, subscription } = run();
   const [fetch] = FakeWorker.workers;
+  fetch.send({ ready: true });
   fetch.send({ percent: 25, size: 1 });
   fetch.send(file);
   expect(fetch.terminate).toHaveBeenCalledOnce();
   const converter = FakeWorker.workers[1];
+  converter.send({ ready: true });
   converter.send({ duration: null, durationProcessed: 0, size: 0 });
   converter.send({ duration: 4, durationProcessed: 2, size: 1 });
   converter.send(file);
@@ -68,7 +74,10 @@ it('downloads, converts, and saves the named and typed result', () => {
 
 it.each(['fetch', 'convert'])('terminates during %s on unsubscribe', (stage) => {
   const { subscription } = run();
-  if (stage === 'convert') FakeWorker.workers[0].send(file);
+  if (stage === 'convert') {
+    FakeWorker.workers[0].send({ ready: true });
+    FakeWorker.workers[0].send(file);
+  }
   subscription.unsubscribe();
   for (const worker of FakeWorker.workers) expect(worker.terminate).toHaveBeenCalledOnce();
 });
@@ -76,6 +85,7 @@ it.each(['fetch', 'convert'])('terminates during %s on unsubscribe', (stage) => 
 it.each([true, false])('maps worker failure (bare event %s)', (bare) => {
   const { error } = run();
   const [worker] = FakeWorker.workers;
+  worker.send({ ready: true });
   if (bare) worker.onerror?.();
   else worker.send({ error: 'queue.fetch.network' });
   expect(error.mock.calls[0][0]).toBeInstanceOf(LocalProcessingError);
@@ -107,10 +117,12 @@ it('fetches each merge input in order, reports whole-job progress, then converts
   const { events } = run(merge);
   const workers = FakeWorker.workers;
   expect(workers).toHaveLength(1);
+  workers[0].send({ ready: true });
   expect(workers[0].postMessage).toHaveBeenCalledWith({ url: 'video' });
   workers[0].send({ percent: 60, size: 3 });
   workers[0].send(file);
   expect(workers).toHaveLength(2);
+  workers[1].send({ ready: true });
   expect(workers[1].postMessage).toHaveBeenCalledWith({ url: 'audio' });
   workers[1].send({ percent: null, size: 1 });
   workers[1].send({ percent: 20, size: 2 });
@@ -123,6 +135,7 @@ it('fetches each merge input in order, reports whole-job progress, then converts
   );
   const audio = new File(['audio'], 'track');
   workers[1].send(audio);
+  workers[2].send({ ready: true });
   const request = workers[2].postMessage.mock.calls[0][0];
   expect(request).toEqual({ files: [file, audio], type: 'merge', output: merge.output });
   expect(request.files[0]).toBe(file);
@@ -136,7 +149,9 @@ it('fetches each merge input in order, reports whole-job progress, then converts
 
 it('sends a single file for mute', () => {
   run({ ...job, type: 'mute' });
+  FakeWorker.workers[0].send({ ready: true });
   FakeWorker.workers[0].send(file);
+  FakeWorker.workers[1].send({ ready: true });
   expect(FakeWorker.workers[1].postMessage).toHaveBeenCalledWith({
     type: 'mute',
     files: [file],
@@ -148,6 +163,7 @@ it('cancels the second fetch and cleans up both storage names', async () => {
   const removeEntry = vi.fn();
   vi.stubGlobal('navigator', { storage: { getDirectory: async () => ({ removeEntry }) } });
   const { subscription } = run(merge);
+  FakeWorker.workers[0].send({ ready: true });
   FakeWorker.workers[0].send(file);
   const workers = FakeWorker.workers;
   subscription.unsubscribe();
@@ -159,3 +175,63 @@ it('cancels the second fetch and cleans up both storage names', async () => {
     expect(removeEntry).toHaveBeenCalledWith(worker.options.name);
   }
 });
+
+describe('worker startup', () => {
+  function startConverter() {
+    const result = run();
+    const [fetch] = FakeWorker.workers;
+    fetch.send({ ready: true });
+    fetch.send(file);
+    return result;
+  }
+
+  it.each([0, 1])('starts work after %i silent converter attempts', (silent) => {
+    const { events, error, subscription } = startConverter();
+    const progress = [...events];
+    vi.advanceTimersByTime(4000 * silent + 3999);
+    const converter = FakeWorker.workers[1 + silent];
+    expect(converter.postMessage).not.toHaveBeenCalled();
+    converter.send({ ready: true });
+    expect(converter.postMessage).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(12000);
+    expect(events).toEqual(progress);
+    expect(error).not.toHaveBeenCalled();
+    subscription.unsubscribe();
+    expect(FakeWorker.workers).toHaveLength(2 + silent);
+    for (const worker of FakeWorker.workers) expect(worker.terminate).toHaveBeenCalledOnce();
+  });
+
+  it('fails at 12 seconds and terminates all three silent attempts', () => {
+    const { error } = startConverter();
+    vi.advanceTimersByTime(11999);
+    expect(error).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(error).toHaveBeenCalledWith(new LocalProcessingError('queue.worker_didnt_start'));
+    expect(FakeWorker.workers).toHaveLength(4);
+    for (const worker of FakeWorker.workers) expect(worker.terminate).toHaveBeenCalledOnce();
+  });
+
+  it('cannot retry a silent fetch after cancellation', () => {
+    run().subscription.unsubscribe();
+    vi.advanceTimersByTime(12000);
+    expect(FakeWorker.workers).toHaveLength(1);
+    expect(FakeWorker.workers[0].terminate).toHaveBeenCalledOnce();
+  });
+});
+
+it.each(['queue.fetch.bad_response', 'queue.fetch.network'])(
+  'aborts a merge on second input failure %s',
+  (code) => {
+    const { events, error } = run(merge);
+    const workers = FakeWorker.workers;
+    workers[0].send({ ready: true });
+    workers[0].send(file);
+    workers[1].send({ ready: true });
+    workers[1].send({ error: code });
+    workers[1].send(file);
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ code }));
+    expect(events.some((event) => event.kind === 'done')).toBe(false);
+    expect(workers).toHaveLength(2);
+    for (const worker of workers) expect(worker.terminate).toHaveBeenCalledOnce();
+  },
+);

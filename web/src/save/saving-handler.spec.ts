@@ -3,6 +3,7 @@ import { Observable, Subject } from 'rxjs';
 import { ApiService } from '../api/api.service';
 import type { ApiResponse } from '../api/contract';
 import { Downloader } from './download';
+import { LOCAL_ERROR_CODES } from './local/error-codes';
 import { errorMessage } from './errors';
 import {
   type LocalEvent,
@@ -288,7 +289,7 @@ describe('SavingHandler', () => {
     });
 
     it.each([
-      [new LocalProcessingError('error.api.fetch.empty'), 'error.api.fetch.empty'],
+      ...LOCAL_ERROR_CODES.map((code) => [new LocalProcessingError(code), code] as const),
       [new Error('unexpected'), 'error.api.unknown_response'],
     ] as const)('maps processor failure %s to an error dialog', (error, code) => {
       const result = record(handler.save(job));

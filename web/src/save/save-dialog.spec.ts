@@ -160,6 +160,18 @@ describe('SaveDialogView', () => {
     });
   });
 
+  it.each<SaveDialog>([
+    { kind: 'error', message: 'failed' },
+    { kind: 'picker', items: [], audio: null },
+    { kind: 'saving', url: 'https://cdn.example.com/a.mp4' },
+  ])('has no cancel button in the $kind dialog', async (dialog) => {
+    await show(dialog);
+    const labels = [...openContent().querySelectorAll('button')].map((button) =>
+      button.textContent?.trim(),
+    );
+    expect(labels).not.toContain('cancel');
+  });
+
   describe('processing', () => {
     it.each([
       ['download', 'downloading', null],
@@ -175,7 +187,10 @@ describe('SaveDialogView', () => {
         expect(progress?.max).toBe(100);
         expect(openContent().textContent).toContain(`${percent}%`);
       }
-      expect(openContent().querySelector('button')).toBeNull();
+      expect(closeButton().textContent?.trim()).toBe('cancel');
+      closeButton().click();
+      await fixture.whenStable();
+      expect(host.closed).toBe(1);
     });
   });
 

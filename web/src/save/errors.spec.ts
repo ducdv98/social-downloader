@@ -2,6 +2,15 @@ import { TIMED_OUT, UNREACHABLE } from '../api/api.service';
 import { CAPTCHA_TOO_LONG } from '../auth/session.service';
 import { ERROR_MESSAGES, GENERIC, TUNNEL_PROBE, UNKNOWN_RESPONSE, errorMessage } from './errors';
 
+import { LOCAL_ERROR_CODES } from './local/error-codes';
+
+it.each(LOCAL_ERROR_CODES)('explains local processing failure %s', (code) => {
+  expect(ERROR_MESSAGES.has(code)).toBe(true);
+  const text = errorMessage({ code });
+  expect(text).toBeTruthy();
+  expect(text).not.toContain(GENERIC_TEXT);
+});
+
 // Step 10.6: error code to English text (cobalt web/i18n/en/error/api.json and
 // error.json). That every code the server sends has a text is checked by
 // tests/test_web_error_messages.py, which reads the server's enums.
@@ -27,7 +36,7 @@ describe('client codes', () => {
 describe('ERROR_MESSAGES', () => {
   it('keys every text by a full code', () => {
     for (const code of ERROR_MESSAGES.keys()) {
-      expect(code).toMatch(/^error\.((api|tunnel)\.)?[a-z_.]+$/);
+      expect(code).toMatch(/^(error\.((api|tunnel)\.)?|queue\.)[a-z_.]+$/);
     }
   });
 

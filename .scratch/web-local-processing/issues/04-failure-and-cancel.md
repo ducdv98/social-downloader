@@ -1,6 +1,6 @@
 # 04: Failure and cancel handling
 
-Status: ready-for-agent
+Status: done (2026-12-21)
 
 **Parent:** `../spec.md`
 
@@ -10,10 +10,10 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] Each failure above has a saving-handler spec with the fake processor, checking the message shown and that the page returns to idle
-- [ ] The converter start check has a spec with a fake worker: it restarts a bounded number of times, then fails with the "did not start" code, within a capped total wait
-- [ ] A failed download of the second input of a merge fails the whole job and kills the first input's worker
-- [ ] Cancelling the subscription stops the processor; a spec checks that no worker stays alive after a cancel, an error and a success
-- [ ] Every new error code has a text, and a spec fails if a code lacks one
-- [ ] The old unsupported code, its text and its spec no longer exist
-- [ ] Lint, type check, unit tests and the build pass
+- [x] Each failure above has a saving-handler spec with the fake processor, checking the message shown and that the page returns to idle
+- [x] The converter start check has a spec with a fake worker: it restarts a bounded number of times, then fails with the "did not start" code, within a capped total wait
+- [x] A failed download of the second input of a merge fails the whole job and kills the first input's worker
+- [x] Cancelling the subscription stops the processor; a spec checks that no worker stays alive after a cancel, an error and a success
+- [x] Every new error code has a text, and a spec fails if a code lacks one
+- [x] The old unsupported code, its text and its spec no longer exist
+- [x] Lint, type check, unit tests and the build pass

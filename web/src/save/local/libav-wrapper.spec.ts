@@ -1,4 +1,4 @@
-import { parseProgress } from './libav-wrapper';
+import { missingAudioChannel, parseProgress } from './libav-wrapper';
 
 it.each([
   ['out_time_us=350000\ntotal_size=1024\nprogress=end\n', 0.35, 1024],
@@ -7,4 +7,21 @@ it.each([
   ['out_time_us=0\ntotal_size=0\n', 0, 0],
 ] as const)('reads elapsed seconds and bytes from %s', (text, durationProcessed, size) => {
   expect(parseProgress(text, 1)).toEqual({ duration: 1, durationProcessed, size });
+});
+
+it.each([
+  [1, 'audio/mp4', ['video'], true],
+  [1, 'audio/mp4', ['audio'], false],
+  [1, 'video/mp4', ['video'], false],
+  [2, 'audio/mp4', ['video'], false],
+  [1, 'audio/mp4', ['video', 'subtitle'], false],
+  [1, 'audio/mp4', [], false],
+] as const)('checks %i file(s) for %s with streams %j', (count, type, codecs, expected) => {
+  expect(
+    missingAudioChannel(
+      count,
+      type,
+      codecs.map((codec_type) => ({ codec_type })),
+    ),
+  ).toBe(expected);
 });

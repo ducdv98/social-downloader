@@ -37,6 +37,24 @@ export const ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
     "cloudflare turnstile is taking too long to check if you're not a bot. try again, but if it takes way too long again, you can try: disabling weird browser extensions, changing networks, using a different browser, or checking your device for malware.",
   ],
 
+  // Browser processing workers.
+  ['queue.worker_didnt_start', "couldn't start a processing worker"],
+  ['queue.generic_error', 'processing worker crashed, see console for details'],
+  ['queue.fetch.network', "couldn't download the file through the tunnel, check your connection"],
+  ['queue.fetch.bad_response', "couldn't access the file tunnel"],
+  ['queue.ffmpeg.probe_failed', "couldn't probe this file, it may be unsupported or corrupted"],
+  ['queue.ffmpeg.out_of_memory', "not enough available memory, can't continue"],
+  ['queue.ffmpeg.no_input_format', "the file's format isn't supported"],
+  ['queue.ffmpeg.no_input_type', "the file's type isn't supported"],
+  ['queue.ffmpeg.crashed', 'ffmpeg worker crashed, see console for details'],
+  ['queue.ffmpeg.no_render', 'ffmpeg render is empty, something very odd happened'],
+  ['queue.ffmpeg.no_args', "ffmpeg worker didn't get required arguments"],
+  ['queue.ffmpeg.no_audio_channel', 'this video has no audio track, nothing to do'],
+  [
+    'queue.ffmpeg.unsupported_type',
+    "this kind of conversion can't run in the browser yet, try another download mode",
+  ],
+
   // The request itself.
   [
     GENERIC,
@@ -149,7 +167,7 @@ export const ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
   ],
   [
     'error.api.content.video.region',
-    "this video is region locked, and the processing instance is in a different location. try a different link!",
+    'this video is region locked, and the processing instance is in a different location. try a different link!',
   ],
   [
     'error.api.content.video.unavailable',
@@ -165,7 +183,7 @@ export const ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
   ],
   [
     'error.api.content.region',
-    "this content is region locked, and the processing instance is in a different location. try a different link!",
+    'this content is region locked, and the processing instance is in a different location. try a different link!',
   ],
   [
     'error.api.content.paid',
@@ -177,7 +195,7 @@ export const ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
   ],
   [
     'error.api.fetch.rate',
-    "the processing instance got rate limited by {{ service }}. try again in a few seconds!",
+    'the processing instance got rate limited by {{ service }}. try again in a few seconds!',
   ],
   [
     'error.api.youtube.no_matching_format',

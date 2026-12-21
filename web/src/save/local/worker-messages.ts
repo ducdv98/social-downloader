@@ -1,4 +1,5 @@
 import type { FileMetadata } from '../../api/contract';
+import type { LocalErrorCode } from './error-codes';
 import type { CopyType } from './ffmpeg-args';
 
 export interface FetchProgress {
@@ -12,7 +13,7 @@ export interface ConvertProgress {
   size: number | null;
 }
 
-export type WorkerReply<P> = P | File | { error: string };
+export type WorkerReply<P> = P | File | { ready: true } | { error: LocalErrorCode };
 
 export interface ConvertRequest {
   files: File[];

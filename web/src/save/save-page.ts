@@ -8,7 +8,7 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from '@ui-sdk/angular/segmented-control';
-import { concat, map, switchMap, timer } from 'rxjs';
+import { type Subscription, concat, map, switchMap, timer } from 'rxjs';
 import { ApiService } from '../api/api.service';
 import { TurnstileWidget } from '../auth/turnstile-widget';
 import { MAX_LINK_LENGTH, isValidLink, linkFromHash, linkFromPaste } from './link';
@@ -42,6 +42,8 @@ export class SavePage implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly saving = inject(SavingHandler);
   private readonly settingsService = inject(SettingsService);
+
+  private submission?: Subscription;
 
   protected readonly maxLength = MAX_LINK_LENGTH;
   protected readonly modes = DOWNLOAD_MODES;
@@ -85,7 +87,7 @@ export class SavePage implements OnInit {
       return;
     }
     this.state.set('think');
-    this.api
+    this.submission = this.api
       .request(requestBody(this.link(), this.settingsService.settings()))
       .pipe(
         // `check` comes and goes inside save(); the reset starts once save() completes.
@@ -125,6 +127,11 @@ export class SavePage implements OnInit {
   }
 
   protected closeDialog(): void {
+    if (this.dialog()?.kind === 'processing') {
+      this.submission?.unsubscribe();
+      this.state.set('idle');
+      return;
+    }
     this.saving.closeDialog();
   }
 }

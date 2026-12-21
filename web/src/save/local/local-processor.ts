@@ -3,6 +3,8 @@ import type { Observable } from 'rxjs';
 import type { ApiResponse } from '../../api/contract';
 import { BrowserLocalProcessor } from './browser-local-processor';
 
+import type { LocalErrorCode } from './error-codes';
+
 export type LocalJob = Extract<ApiResponse, { status: 'local-processing' }>;
 export type LocalStage = 'download' | 'convert' | 'save';
 
@@ -21,7 +23,7 @@ export interface LocalDone {
 export type LocalEvent = LocalProgress | LocalDone;
 
 export class LocalProcessingError extends Error {
-  constructor(readonly code: string) {
+  constructor(readonly code: LocalErrorCode) {
     super(code);
   }
 }

@@ -6,6 +6,7 @@ import {
   LocalProcessingError,
   type LocalProcessor,
 } from './local-processor';
+import type { LocalErrorCode } from './error-codes';
 import type {
   ConvertProgress,
   ConvertRequest,
@@ -13,11 +14,16 @@ import type {
   WorkerReply,
 } from './worker-messages';
 
+const WORKER_START = { timeoutMs: 4000, maxAttempts: 3 } as const;
+
 @Injectable({ providedIn: 'root' })
 export class BrowserLocalProcessor implements LocalProcessor {
+  protected readonly workerStart: { timeoutMs: number; maxAttempts: number } = WORKER_START;
+
   process(job: LocalJob): Observable<LocalEvent> {
+    const { timeoutMs, maxAttempts } = this.workerStart;
     return new Observable((subscriber) => {
-      const fail = (code: string) => subscriber.error(new LocalProcessingError(code));
+      const fail = (code: LocalErrorCode) => subscriber.error(new LocalProcessingError(code));
       const { type, tunnel } = job;
       if (
         (type !== 'remux' && type !== 'mute' && type !== 'merge') ||
@@ -27,6 +33,7 @@ export class BrowserLocalProcessor implements LocalProcessor {
 
       const copyType = type;
       let active: Worker | undefined;
+      let startTimer: ReturnType<typeof setTimeout> | undefined;
       // getRandomValues also works on HTTP origins that use the memory fallback.
       const jobName = 'local-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
       const names: string[] = [];
@@ -38,6 +45,7 @@ export class BrowserLocalProcessor implements LocalProcessor {
       }
 
       subscriber.add(() => {
+        clearTimeout(startTimer);
         active?.terminate();
         // Termination can interrupt the worker before its finally block.
         void navigator.storage
@@ -46,35 +54,69 @@ export class BrowserLocalProcessor implements LocalProcessor {
           .catch(() => undefined);
       });
 
-      function listen<P extends object>(
-        worker: Worker,
+      function startWorker<P extends object>(
+        create: () => Worker,
+        request: ConvertRequest | { url: string },
         onProgress: (p: P) => void,
         onFile: (file: File) => void,
       ) {
-        active = worker;
-        worker.onerror = () => fail('queue.generic_error');
-        worker.onmessage = ({ data }: MessageEvent<WorkerReply<P>>) => {
-          if (subscriber.closed || worker !== active) return;
-          if (data instanceof File) {
+        function start(attempt: number): void {
+          if (subscriber.closed) return;
+          let worker: Worker;
+          try {
+            worker = create();
+          } catch {
+            fail('queue.worker_didnt_start');
+            return;
+          }
+          active = worker;
+          let ready = false;
+          startTimer = setTimeout(() => {
+            if (attempt === maxAttempts) return fail('queue.worker_didnt_start');
             worker.terminate();
             active = undefined;
+            start(attempt + 1);
+          }, timeoutMs);
+
+          worker.onerror = () => {
+            if (worker === active && ready) fail('queue.generic_error');
+            // Before ready, the startup deadline handles a failed module load.
+          };
+          worker.onmessage = ({ data }: MessageEvent<WorkerReply<P>>) => {
+            if (subscriber.closed || worker !== active) return;
             try {
-              onFile(data);
+              if ('ready' in data) {
+                if (!ready) {
+                  ready = true;
+                  clearTimeout(startTimer);
+                  worker.postMessage(request);
+                }
+                return;
+              }
+              if (!ready) return;
+              if (data instanceof File) {
+                worker.terminate();
+                active = undefined;
+                onFile(data);
+              } else if ('error' in data) fail(data.error);
+              else onProgress(data);
             } catch {
               fail('queue.generic_error');
             }
-          } else if ('error' in data) fail(data.error);
-          else onProgress(data);
-        };
+          };
+        }
+        start(1);
       }
 
       function convert() {
-        const worker = new Worker(new URL('./ffmpeg.worker', import.meta.url), {
-          type: 'module',
-          name: workerName('convert'),
-        });
-        listen<ConvertProgress>(
-          worker,
+        subscriber.next({ kind: 'progress', stage: 'convert', percent: null });
+        startWorker<ConvertProgress>(
+          () =>
+            new Worker(new URL('./ffmpeg.worker', import.meta.url), {
+              type: 'module',
+              name: workerName('convert'),
+            }),
+          { files, type: copyType, output: job.output },
           ({ duration, durationProcessed }) => {
             const percent =
               duration && duration > 0 && durationProcessed !== null
@@ -91,17 +133,17 @@ export class BrowserLocalProcessor implements LocalProcessor {
             subscriber.complete();
           },
         );
-        subscriber.next({ kind: 'progress', stage: 'convert', percent: null });
-        worker.postMessage({ files, type: copyType, output: job.output } satisfies ConvertRequest);
       }
 
       function download(index: number) {
-        const worker = new Worker(new URL('./fetch.worker', import.meta.url), {
-          type: 'module',
-          name: workerName('fetch-' + index),
-        });
-        listen<FetchProgress>(
-          worker,
+        subscriber.next({ kind: 'progress', stage: 'download', percent: null });
+        startWorker<FetchProgress>(
+          () =>
+            new Worker(new URL('./fetch.worker', import.meta.url), {
+              type: 'module',
+              name: workerName('fetch-' + index),
+            }),
+          { url: tunnel[index] },
           ({ percent }) =>
             subscriber.next({
               kind: 'progress',
@@ -114,8 +156,6 @@ export class BrowserLocalProcessor implements LocalProcessor {
             else download(index + 1);
           },
         );
-        subscriber.next({ kind: 'progress', stage: 'download', percent: null });
-        worker.postMessage({ url: tunnel[index] });
       }
 
       try {
