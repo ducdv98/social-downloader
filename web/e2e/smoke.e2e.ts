@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ApiResponse, InstanceInfo } from '../src/api/contract';
 import { type ConsoleMessage, type Page, expect, test } from '@playwright/test';
 
 // 10.10: the deployed stack from a real browser (ADR 0035). The offline part
@@ -10,7 +13,7 @@ const STREAMABLE = 'https://streamable.com/p9cln4';
 
 // Must match web/nginx/security-headers.conf.
 const CSP =
-  "default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src *; frame-src https://challenges.cloudflare.com; manifest-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src *; frame-src https://challenges.cloudflare.com; manifest-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
 
 interface Watched {
   consoleErrors: string[];
@@ -93,6 +96,54 @@ test.describe('offline', () => {
   test('has no inline script in index.html', async ({ request }) => {
     const html = await (await request.get('/')).text();
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
+  });
+
+  test('remuxes a tunnel file in the browser', async ({ page }) => {
+    const url = 'https://cdn.e2e.invalid/in.mp4';
+    const headers = { 'access-control-allow-origin': '*' };
+    const info: InstanceInfo = {
+      cobalt: { version: '1', url: API, startTime: '0', services: ['e2e'] },
+      git: {},
+    };
+    const job: ApiResponse = {
+      status: 'local-processing',
+      type: 'remux',
+      service: 'e2e',
+      tunnel: [url],
+      output: { type: 'video/mp4', filename: 'e2e-remux.mp4' },
+    };
+    await page.route(`${API}/`, async (route) => {
+      const post = route.request().method() === 'POST';
+      if (post)
+        expect(route.request().postDataJSON()).toMatchObject({ localProcessing: 'preferred' });
+      await route.fulfill({ headers, json: post ? job : info });
+    });
+    await page.route(url, (route) =>
+      route.fulfill({
+        headers,
+        contentType: 'video/mp4',
+        path: join(__dirname, 'fixtures/tiny.mp4'),
+      }),
+    );
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        'settings',
+        JSON.stringify({
+          schemaVersion: 1,
+          localProcessing: 'preferred',
+        }),
+      ),
+    );
+    await page.goto('/');
+    const downloadEvent = page.waitForEvent('download');
+    await submit(page, STREAMABLE);
+    const download = await downloadEvent;
+    expect(download.suggestedFilename()).toBe('e2e-remux.mp4');
+    const path = await download.path();
+    if (!path) throw new Error('Missing downloaded file');
+    const bytes = await readFile(path);
+    expect(bytes.length).toBeGreaterThan(8);
+    expect(bytes.toString('ascii', 4, 8)).toBe('ftyp');
   });
 
   test('shows the API error for an unsupported link, through CORS', async ({ page, baseURL }) => {

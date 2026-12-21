@@ -19,7 +19,13 @@
           "options": {
             "browser": "src/main.ts",
             "tsConfig": "tsconfig.app.json",
+            "webWorkerTsConfig": "tsconfig.worker.json",
             "assets": [
+              {
+                "glob": "{libav-6.8.7.1-remux-cli.wasm.{mjs,js,wasm},libav-remux-cli.{js,mjs}}",
+                "input": "node_modules/@imput/libav.js-remux-cli/dist",
+                "output": "/_libav/"
+              },
               {
                 "glob": "**/*",
                 "input": "public"

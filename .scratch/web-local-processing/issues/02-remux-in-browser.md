@@ -1,6 +1,6 @@
 # 02: Remux in the browser (tracer bullet)
 
-Status: ready-for-agent
+Status: done (2026-12-21)
 
 **Parent:** `../spec.md`
 
@@ -12,14 +12,14 @@ Failure paths beyond a plain error message, cancel, and the converter start chec
 
 ## Acceptance criteria
 
-- [ ] With `preferred`, a remux answer produces a saved file with the API's filename and media type, shown by the e2e test against the real built page and real nginx headers
-- [ ] A fake `LocalProcessor` drives specs on the saving handler: progress events update the dialog, a finished file reaches the download service, an ordinary tunnel answer never touches the processor
-- [ ] The remux argument builder has a table test (video copied, audio copied)
-- [ ] The progress dialog shows the stage and a percentage
-- [ ] Output goes to disk-backed storage when available and to memory otherwise, one spec per branch
-- [ ] The CSP adds a worker source and WebAssembly allowance for the page's own origin only; the e2e test fails if either is blocked
-- [ ] The converter assets are copied into the build, served with long-lived caching, and absent from the initial bundle; the build shows the initial size within its budget
-- [ ] The Turnstile challenge still loads in the e2e run
-- [ ] The unsupported-stub code path and its spec are deleted
-- [ ] An ADR records the single-threaded decision and the deviation from cobalt
-- [ ] Lint, type check, unit tests, build and e2e pass
+- [x] With `preferred`, a remux answer produces a saved file with the API's filename and media type, shown by the e2e test against the real built page and real nginx headers
+- [x] A fake `LocalProcessor` drives specs on the saving handler: progress events update the dialog, a finished file reaches the download service, an ordinary tunnel answer never touches the processor
+- [x] The remux argument builder has a table test (video copied, audio copied)
+- [x] The progress dialog shows the stage and a percentage
+- [x] Output goes to disk-backed storage when available and to memory otherwise, one spec per branch
+- [x] The CSP adds a worker source and WebAssembly allowance for the page's own origin only; the e2e test fails if either is blocked
+- [x] The converter assets are copied into the build, served with long-lived caching, and absent from the initial bundle; the build shows the initial size within its budget
+- [x] The Turnstile challenge still loads in the e2e run
+- [x] The unsupported-stub code path and its spec are deleted
+- [x] An ADR records the single-threaded decision and the deviation from cobalt
+- [x] Lint, type check, unit tests, build and e2e pass
