@@ -1,6 +1,6 @@
 # 02: Remux in the browser (tracer bullet)
 
-Status: done (2026-12-21)
+Status: done (2026-12-21), one criterion unchecked
 
 **Parent:** `../spec.md`
 
@@ -19,7 +19,7 @@ Failure paths beyond a plain error message, cancel, and the converter start chec
 - [x] Output goes to disk-backed storage when available and to memory otherwise, one spec per branch
 - [x] The CSP adds a worker source and WebAssembly allowance for the page's own origin only; the e2e test fails if either is blocked
 - [x] The converter assets are copied into the build, served with long-lived caching, and absent from the initial bundle; the build shows the initial size within its budget
-- [x] The Turnstile challenge still loads in the e2e run
+- [ ] The Turnstile challenge still loads in the e2e run (not checked: no e2e test uses a Turnstile sitekey; the CSP only adds directives, so `frame-src` and the Cloudflare `script-src` are unchanged)
 - [x] The unsupported-stub code path and its spec are deleted
 - [x] An ADR records the single-threaded decision and the deviation from cobalt
 - [x] Lint, type check, unit tests, build and e2e pass
