@@ -1,16 +1,30 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { Observable, concat, map, of } from 'rxjs';
+import {
+  Observable,
+  catchError,
+  concat,
+  defer,
+  finalize,
+  first,
+  map,
+  of,
+  startWith,
+  tap,
+} from 'rxjs';
 import { ApiService } from '../api/api.service';
 import type { ApiResponse, ErrorInfo, PickerItem } from '../api/contract';
 import { Downloader, isHttpUrl } from './download';
+import { TUNNEL_PROBE, UNKNOWN_RESPONSE, errorMessage } from './errors';
 import {
-  LOCAL_PROCESSING_UNSUPPORTED,
-  TUNNEL_PROBE,
-  UNKNOWN_RESPONSE,
-  errorMessage,
-} from './errors';
+  type LocalDone,
+  type LocalJob,
+  LocalProcessingError,
+  LocalProcessor,
+  type LocalStage,
+} from './local/local-processor';
 
 export type SaveDialog =
+  | { readonly kind: 'processing'; readonly stage: LocalStage; readonly percent: number | null }
   | { readonly kind: 'error'; readonly message: string }
   | {
       readonly kind: 'picker';
@@ -25,6 +39,7 @@ export type SaveStep = 'check' | 'done' | 'error';
 // Observable emits the button states in order, then completes; it never errors.
 @Injectable()
 export class SavingHandler {
+  private readonly processor = inject(LocalProcessor);
   private readonly api = inject(ApiService);
   private readonly downloader = inject(Downloader);
   private readonly state = signal<SaveDialog | null>(null);
@@ -62,7 +77,7 @@ export class SavingHandler {
         return of('done');
       }
       case 'local-processing':
-        return of(this.fail({ code: LOCAL_PROCESSING_UNSUPPORTED }));
+        return this.processLocal(response);
       default:
         // Types say this can't happen, but nothing checks a 200 body at runtime.
         return of(this.fail({ code: UNKNOWN_RESPONSE }));
@@ -71,6 +86,40 @@ export class SavingHandler {
 
   closeDialog(): void {
     this.state.set(null);
+  }
+
+  private processLocal(job: LocalJob): Observable<SaveStep> {
+    return defer(() => {
+      let progressDialog: SaveDialog | undefined;
+      return this.processor.process(job).pipe(
+        tap((event) => {
+          if (event.kind === 'progress') {
+            progressDialog = { kind: 'processing', stage: event.stage, percent: event.percent };
+            this.state.set(progressDialog);
+          }
+        }),
+        first((event): event is LocalDone => event.kind === 'done'),
+        map(({ file }) => {
+          this.downloader.saveFile(file);
+          this.closeDialog();
+          return 'done' as const;
+        }),
+        finalize(() => {
+          if (this.state() === progressDialog) {
+            this.closeDialog();
+          }
+        }),
+      );
+    }).pipe(
+      catchError((error: unknown) =>
+        of(
+          this.fail({
+            code: error instanceof LocalProcessingError ? error.code : UNKNOWN_RESPONSE,
+          }),
+        ),
+      ),
+      startWith('check' as const),
+    );
   }
 
   private download(url: string): 'done' {

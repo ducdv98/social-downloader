@@ -4,6 +4,12 @@ import { ApiService } from '../api/api.service';
 import type { ApiResponse } from '../api/contract';
 import { Downloader } from './download';
 import { errorMessage } from './errors';
+import {
+  type LocalEvent,
+  type LocalJob,
+  LocalProcessingError,
+  LocalProcessor,
+} from './local/local-processor';
 import { type SaveDialog, type SaveStep, SavingHandler } from './saving-handler';
 
 // Step 10.5: the saving handler (cobalt web/src/lib/api/saving-handler.ts).
@@ -32,6 +38,7 @@ class FakeApi {
 }
 
 class FakeDownloader {
+  readonly saveFile = vi.fn<(file: File) => void>();
   readonly opened: string[] = [];
   allowed = true;
 
@@ -73,17 +80,22 @@ function expectSteps(result: Recorded, steps: SaveStep[]): void {
 let api: FakeApi;
 let downloader: FakeDownloader;
 let handler: SavingHandler;
+let events: Subject<LocalEvent>;
+const process = vi.fn<LocalProcessor['process']>();
 
 function errorDialog(code: string, context?: { service?: string; limit?: number }): SaveDialog {
   return { kind: 'error', message: errorMessage({ code, context }) };
 }
 
 beforeEach(() => {
+  events = new Subject<LocalEvent>();
+  process.mockReset().mockReturnValue(events);
   api = new FakeApi();
   downloader = new FakeDownloader();
   TestBed.configureTestingModule({
     providers: [
       SavingHandler,
+      { provide: LocalProcessor, useValue: { process } },
       { provide: ApiService, useValue: api },
       { provide: Downloader, useValue: downloader },
     ],
@@ -171,6 +183,7 @@ describe('SavingHandler', () => {
       api.answer(true);
       expectSteps(result, ['check', 'done']);
       expect(downloader.opened).toEqual([TUNNEL_URL]);
+      expect(process).not.toHaveBeenCalled();
       expect(handler.dialog()).toBeNull();
     });
 
@@ -250,19 +263,56 @@ describe('SavingHandler', () => {
     });
   });
 
-  it('shows local_processing.unsupported for local-processing', () => {
-    const result = record(
-      handler.save({
-        status: 'local-processing',
-        type: 'merge',
-        service: 'youtube',
-        tunnel: [TUNNEL_URL],
-        output: { type: 'video/mp4', filename: 'a.mp4' },
-      }),
-    );
-    expectSteps(result, ['error']);
-    expect(handler.dialog()).toEqual(errorDialog('error.api.local_processing.unsupported'));
-    expect(downloader.opened).toEqual([]);
+  describe('local-processing', () => {
+    const job: LocalJob = {
+      status: 'local-processing',
+      type: 'remux',
+      service: 'youtube',
+      tunnel: [TUNNEL_URL],
+      output: { type: 'video/mp4', filename: 'a.mp4' },
+    };
+
+    it('saves the finished file once and closes the progress dialog', () => {
+      const file = new File(['video'], job.output.filename);
+      const result = record(handler.save(job));
+      events.next({ kind: 'progress', stage: 'save', percent: 100 });
+      events.next({ kind: 'done', file });
+      expect(downloader.saveFile).toHaveBeenCalledExactlyOnceWith(file);
+      expect(handler.dialog()).toBeNull();
+      expectSteps(result, ['check', 'done']);
+    });
+
+    it.each([
+      [new LocalProcessingError('error.api.fetch.empty'), 'error.api.fetch.empty'],
+      [new Error('unexpected'), 'error.api.unknown_response'],
+    ] as const)('maps processor failure %s to an error dialog', (error, code) => {
+      const result = record(handler.save(job));
+      events.next({ kind: 'progress', stage: 'download', percent: 20 });
+      events.error(error);
+      expectSteps(result, ['check', 'error']);
+      expect(handler.dialog()).toEqual(errorDialog(code));
+    });
+
+    it('cancels the processor and clears its progress dialog on unsubscribe', () => {
+      const subscription = handler.save(job).subscribe();
+      events.next({ kind: 'progress', stage: 'convert', percent: 30 });
+      expect(events.observed).toBe(true);
+      subscription.unsubscribe();
+      expect(events.observed).toBe(false);
+      expect(handler.dialog()).toBeNull();
+      expect(downloader.saveFile).not.toHaveBeenCalled();
+    });
+
+    it('checks first and updates the dialog as progress arrives', () => {
+      const result = record(handler.save(job));
+      expect(process).toHaveBeenCalledExactlyOnceWith(job);
+      expect(result.steps).toEqual(['check']);
+      events.next({ kind: 'progress', stage: 'download', percent: null });
+      expect(handler.dialog()).toEqual({ kind: 'processing', stage: 'download', percent: null });
+      events.next({ kind: 'progress', stage: 'convert', percent: 45 });
+      expect(handler.dialog()).toEqual({ kind: 'processing', stage: 'convert', percent: 45 });
+      expect(result.steps).toEqual(['check']);
+    });
   });
 
   it.each([

@@ -18,6 +18,11 @@ import type { SaveDialog } from './saving-handler';
 export class SaveDialogView {
   readonly dialog = input.required<SaveDialog | null>();
   readonly closed = output<void>();
+  protected readonly stageLabels = {
+    download: 'downloading',
+    convert: 'converting',
+    save: 'saving',
+  };
   protected readonly open = computed(() => this.dialog() !== null);
   // Keeps the last dialog's content while it animates out after `dialog` turns null.
   protected readonly shown = linkedSignal<SaveDialog | null, SaveDialog | null>({

@@ -36,9 +36,9 @@ describe('Downloader', () => {
   let open: ReturnType<typeof vi.fn>;
   let activation: { isActive: boolean } | undefined;
 
-  function setup(defaultView: unknown): Downloader {
+  function setup(defaultView: unknown, createElement = vi.fn()): Downloader {
     TestBed.configureTestingModule({
-      providers: [{ provide: DOCUMENT, useValue: { defaultView } }],
+      providers: [{ provide: DOCUMENT, useValue: { defaultView, createElement } }],
     });
     return TestBed.inject(Downloader);
   }
@@ -57,6 +57,26 @@ describe('Downloader', () => {
   beforeEach(() => {
     open = vi.fn().mockReturnValue(null);
     activation = { isActive: true };
+  });
+
+  it('downloads the named file and releases its object URL after ten seconds', () => {
+    const file = new File(['video'], 'clip.mp4');
+    const url = 'blob:https://example.com/clip';
+    const anchor = { href: '', download: '', click: vi.fn() };
+    const createElement = vi.fn().mockReturnValue(anchor);
+    const urlApi = { createObjectURL: vi.fn(() => url), revokeObjectURL: vi.fn() };
+    const setTimeout = vi.fn<(callback: () => void, delay: number) => number>();
+    setup({ URL: urlApi, setTimeout }, createElement).saveFile(file);
+
+    expect(createElement).toHaveBeenCalledExactlyOnceWith('a');
+    expect(urlApi.createObjectURL).toHaveBeenCalledExactlyOnceWith(file);
+    expect(anchor.href).toBe(url);
+    expect(anchor.download).toBe(file.name);
+    expect(anchor.click).toHaveBeenCalledOnce();
+    expect(urlApi.revokeObjectURL).not.toHaveBeenCalled();
+    expect(setTimeout).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 10_000);
+    setTimeout.mock.calls[0][0]();
+    expect(urlApi.revokeObjectURL).toHaveBeenCalledExactlyOnceWith(url);
   });
 
   it('opens the URL in a new tab without opener or referrer while the user activation lasts', () => {

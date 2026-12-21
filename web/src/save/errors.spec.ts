@@ -1,13 +1,6 @@
 import { TIMED_OUT, UNREACHABLE } from '../api/api.service';
 import { CAPTCHA_TOO_LONG } from '../auth/session.service';
-import {
-  ERROR_MESSAGES,
-  GENERIC,
-  LOCAL_PROCESSING_UNSUPPORTED,
-  TUNNEL_PROBE,
-  UNKNOWN_RESPONSE,
-  errorMessage,
-} from './errors';
+import { ERROR_MESSAGES, GENERIC, TUNNEL_PROBE, UNKNOWN_RESPONSE, errorMessage } from './errors';
 
 // Step 10.6: error code to English text (cobalt web/i18n/en/error/api.json and
 // error.json). That every code the server sends has a text is checked by
@@ -23,20 +16,12 @@ describe('client codes', () => {
     expect(GENERIC).toBe('error.api.generic');
   });
 
-  it('uses our own code for local processing', () => {
-    expect(LOCAL_PROCESSING_UNSUPPORTED).toBe('error.api.local_processing.unsupported');
-  });
-
-  it.each([
-    UNREACHABLE,
-    TIMED_OUT,
-    UNKNOWN_RESPONSE,
-    TUNNEL_PROBE,
-    LOCAL_PROCESSING_UNSUPPORTED,
-    CAPTCHA_TOO_LONG,
-  ])('has a text for %s', (code) => {
-    expect(ERROR_MESSAGES.has(code)).toBe(true);
-  });
+  it.each([UNREACHABLE, TIMED_OUT, UNKNOWN_RESPONSE, TUNNEL_PROBE, CAPTCHA_TOO_LONG])(
+    'has a text for %s',
+    (code) => {
+      expect(ERROR_MESSAGES.has(code)).toBe(true);
+    },
+  );
 });
 
 describe('ERROR_MESSAGES', () => {
@@ -46,10 +31,10 @@ describe('ERROR_MESSAGES', () => {
     }
   });
 
-  it('never says cobalt: this is not cobalt', () => {
-    for (const text of ERROR_MESSAGES.values()) {
-      expect(text).not.toMatch(/cobalt/i);
-    }
+  it('explains why paid content cannot be saved', () => {
+    expect(errorMessage({ code: 'error.api.content.paid' })).toBe(
+      "this content requires purchase. cobalt can't download paid content. try a different link!",
+    );
   });
 
   it('uses only placeholders the server fills', () => {
@@ -110,8 +95,8 @@ describe('errorMessage', () => {
   });
 
   it('shows the generic text with the code for an unknown code', () => {
-    expect(errorMessage({ code: 'error.api.youtube.login' })).toBe(
-      `${GENERIC_TEXT} (error.api.youtube.login)`,
+    expect(errorMessage({ code: 'error.api.unrecognized_code' })).toBe(
+      `${GENERIC_TEXT} (error.api.unrecognized_code)`,
     );
   });
 

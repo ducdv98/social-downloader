@@ -37,6 +37,13 @@
         }
         <button uiDialogClose type="button">done</button>
       </div>
+    } @else if (d?.kind === 'processing') {
+      @let label = stageLabels[d.stage];
+      <h2 uiDialogTitle>{{ label }}</h2>
+      <progress [attr.aria-label]="label" [attr.value]="d.percent" max="100"></progress>
+      @if (d.percent !== null) {
+        <p uiDialogDescription>{{ d.percent }}%</p>
+      }
     } @else if (d?.kind === 'saving') {
       <h2 uiDialogTitle>choose how to save</h2>
       <p uiDialogDescription>

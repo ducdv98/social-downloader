@@ -4,8 +4,6 @@ export const GENERIC = 'error.api.generic';
 // Client-only codes: the server never sends them (cobalt saving-handler.ts:109 and :150).
 export const UNKNOWN_RESPONSE = 'error.api.unknown_response';
 export const TUNNEL_PROBE = 'error.tunnel.probe';
-// Ours: cobalt runs local-processing answers in the browser; this client doesn't.
-export const LOCAL_PROCESSING_UNSUPPORTED = 'error.api.local_processing.unsupported';
 
 const OUT_OF_DATE =
   "couldn't send the request to the processing instance. this is probably caused by the web app being out of date. reload the app and try again!";
@@ -37,10 +35,6 @@ export const ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
     // CAPTCHA_TOO_LONG in auth/session.service.ts: cobalt's own key (error.json:8).
     'error.captcha_too_long',
     "cloudflare turnstile is taking too long to check if you're not a bot. try again, but if it takes way too long again, you can try: disabling weird browser extensions, changing networks, using a different browser, or checking your device for malware.",
-  ],
-  [
-    LOCAL_PROCESSING_UNSUPPORTED, // ours
-    "this file has to be processed in the browser, and this web app can't do that yet. try another download mode or a different link!",
   ],
 
   // The request itself.

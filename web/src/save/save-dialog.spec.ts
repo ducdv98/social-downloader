@@ -160,6 +160,25 @@ describe('SaveDialogView', () => {
     });
   });
 
+  describe('processing', () => {
+    it.each([
+      ['download', 'downloading', null],
+      ['convert', 'converting', 0],
+      ['save', 'saving', 100],
+    ] as const)('shows the %s stage and its progress', async (stage, label, percent) => {
+      await show({ kind: 'processing', stage, percent });
+      expect(text('[data-slot="dialog-title"]')).toBe(label);
+      const progress = openContent().querySelector('progress');
+      expect(progress?.getAttribute('aria-label')).toBe(label);
+      expect(progress?.getAttribute('value')).toBe(percent === null ? null : String(percent));
+      if (percent !== null) {
+        expect(progress?.max).toBe(100);
+        expect(openContent().textContent).toContain(`${percent}%`);
+      }
+      expect(openContent().querySelector('button')).toBeNull();
+    });
+  });
+
   describe('saving', () => {
     const URL_ = 'https://cdn.example.com/a.mp4';
 

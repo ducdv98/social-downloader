@@ -16,7 +16,24 @@ export function isHttpUrl(value: string): boolean {
 
 @Injectable({ providedIn: 'root' })
 export class Downloader {
-  private readonly window = inject(DOCUMENT).defaultView;
+  private readonly document = inject(DOCUMENT);
+  private readonly window = this.document.defaultView;
+
+  saveFile(file: File): void {
+    const view = this.window;
+    if (view === null) {
+      throw new Error('Saving a file requires a browser window');
+    }
+    const anchor = this.document.createElement('a');
+    const url = view.URL.createObjectURL(file);
+    try {
+      anchor.href = url;
+      anchor.download = file.name;
+      anchor.click();
+    } finally {
+      view.setTimeout(() => view.URL.revokeObjectURL(url), 10_000);
+    }
+  }
 
   // cobalt download.ts:98: without a live user activation the browser blocks
   // the new tab, so the caller shows a link to click instead. window.open
