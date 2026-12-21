@@ -25,6 +25,8 @@ const job: LocalJob = {
   tunnel: ['https://cdn.test/in'],
   output: { type: 'video/mp4', filename: 'out.mp4' },
 };
+const audio = { format: 'mp3', bitrate: '128', copy: false };
+const subtitles = { ...job.output, subtitles: true };
 const file = new File(['data'], 'input');
 
 function run(input = job) {
@@ -96,12 +98,24 @@ it.each([true, false])('maps worker failure (bare event %s)', (bare) => {
 it.each<LocalJob>([
   { ...job, type: 'merge' },
   { ...job, type: 'mute', tunnel: [] },
-  { ...job, type: 'audio' },
-  { ...job, type: 'gif' },
+  { ...job, type: 'audio', audio, tunnel: ['media', 'extra'] },
+  { ...job, type: 'audio', audio: { ...audio, cover: true } },
+  { ...job, type: 'gif', tunnel: [] },
+  { ...job, type: 'gif', output: subtitles, tunnel: ['media', 'extra'] },
+  { ...job, output: subtitles },
+  { ...job, type: 'merge', output: subtitles, tunnel: ['video', 'audio'] },
+  { ...job, type: 'mute', output: subtitles, tunnel: ['media', 'subs', 'extra'] },
   { ...job, tunnel: ['a', 'b'] },
 ])('rejects unsupported jobs before creating a worker', (input) => {
   expect(run(input).error).toHaveBeenCalledWith(
     expect.objectContaining({ code: 'queue.ffmpeg.unsupported_type' }),
+  );
+  expect(FakeWorker.workers).toHaveLength(0);
+});
+
+it('rejects audio without conversion arguments before fetching', () => {
+  expect(run({ ...job, type: 'audio' }).error).toHaveBeenCalledWith(
+    new LocalProcessingError('queue.ffmpeg.no_args'),
   );
   expect(FakeWorker.workers).toHaveLength(0);
 });
@@ -137,7 +151,12 @@ it('fetches each merge input in order, reports whole-job progress, then converts
   workers[1].send(audio);
   workers[2].send({ ready: true });
   const request = workers[2].postMessage.mock.calls[0][0];
-  expect(request).toEqual({ files: [file, audio], type: 'merge', output: merge.output });
+  expect(request).toEqual({
+    files: [file, audio],
+    variant: 'remux',
+    args: ['-c:v', 'copy', '-c:a', 'copy', '-metadata', 'title=Example'],
+    output: merge.output,
+  });
   expect(request.files[0]).toBe(file);
   expect(request.files[1]).toBe(audio);
   const names = workers.map((worker) => worker.options.name);
@@ -147,16 +166,34 @@ it('fetches each merge input in order, reports whole-job progress, then converts
   for (const worker of workers) expect(worker.terminate).toHaveBeenCalledOnce();
 });
 
-it('sends a single file for mute', () => {
-  run({ ...job, type: 'mute' });
-  FakeWorker.workers[0].send({ ready: true });
-  FakeWorker.workers[0].send(file);
-  FakeWorker.workers[1].send({ ready: true });
-  expect(FakeWorker.workers[1].postMessage).toHaveBeenCalledWith({
-    type: 'mute',
-    files: [file],
-    output: job.output,
+it.each<[LocalJob, 'encode' | 'remux']>([
+  [job, 'remux'],
+  [{ ...job, type: 'mute' }, 'remux'],
+  [{ ...job, type: 'gif' }, 'encode'],
+  [{ ...job, type: 'audio', audio }, 'encode'],
+  [
+    { ...job, type: 'audio', audio: { ...audio, cover: true }, tunnel: ['song', 'cover'] },
+    'encode',
+  ],
+  [{ ...job, output: subtitles, tunnel: ['video', 'subtitles'] }, 'remux'],
+  [{ ...merge, output: subtitles, tunnel: ['video', 'audio', 'subtitles'] }, 'remux'],
+  [{ ...job, type: 'mute', output: subtitles, tunnel: ['video', 'subtitles'] }, 'remux'],
+])('converts %j in API order using %s', (input, variant) => {
+  run(input);
+  const files = input.tunnel.map((url, i) => {
+    const worker = FakeWorker.workers[i];
+    worker.send({ ready: true });
+    expect(worker.postMessage).toHaveBeenCalledWith({ url });
+    const source = new File([url], url);
+    worker.send(source);
+    return source;
   });
+  const converter = FakeWorker.workers[files.length];
+  converter.send({ ready: true });
+  const request = converter.postMessage.mock.calls[0][0];
+  expect(request.variant).toBe(variant);
+  expect(request.files).toHaveLength(files.length);
+  files.forEach((source, index) => expect(request.files[index]).toBe(source));
 });
 
 it('cancels the second fetch and cleans up both storage names', async () => {

@@ -56,6 +56,15 @@ async function submit(page: Page, link: string): Promise<void> {
   await box.press('Enter');
 }
 
+function watchEncodeRequests(page: Page): string[] {
+  const urls: string[] = [];
+  page.context().on('request', (request) => {
+    const url = request.url();
+    if (url.includes('/_libav/') && url.includes('encode')) urls.push(url);
+  });
+  return urls;
+}
+
 async function downloadLocalJob(
   page: Page,
   job: Extract<ApiResponse, { status: 'local-processing' }>,
@@ -143,6 +152,7 @@ test.describe('offline', () => {
   });
 
   test('remuxes a tunnel file in the browser', async ({ page }) => {
+    const encodeRequests = watchEncodeRequests(page);
     const bytes = await downloadLocalJob(
       page,
       {
@@ -155,10 +165,12 @@ test.describe('offline', () => {
       [{ filename: 'tiny.mp4', contentType: 'video/mp4' }],
     );
     expect(bytes.length).toBeGreaterThan(8);
+    expect(encodeRequests).toHaveLength(0);
     expect(bytes.toString('ascii', 4, 8)).toBe('ftyp');
   });
 
   test('merges a video and an audio tunnel file in the browser', async ({ page }) => {
+    const encodeRequests = watchEncodeRequests(page);
     const bytes = await downloadLocalJob(
       page,
       {
@@ -173,8 +185,30 @@ test.describe('offline', () => {
         { filename: 'tiny-audio.m4a', contentType: 'audio/mp4' },
       ],
     );
+    expect(encodeRequests).toHaveLength(0);
     expect(bytes.toString('ascii', 4, 8)).toBe('ftyp');
     for (const text of ['vide', 'soun', 'e2e title']) expect(bytes.includes(text)).toBe(true);
+  });
+
+  test('extracts audio in the browser', async ({ page }) => {
+    const encodeRequests = watchEncodeRequests(page);
+    const bytes = await downloadLocalJob(
+      page,
+      {
+        status: 'local-processing',
+        type: 'audio',
+        service: 'e2e',
+        tunnel: ['https://cdn.e2e.invalid/in.mp4'],
+        output: { type: 'audio/mpeg', filename: 'e2e-audio.mp3' },
+        audio: { copy: false, format: 'mp3', bitrate: '128' },
+      },
+      [{ filename: 'tiny.mp4', contentType: 'video/mp4' }],
+    );
+    expect(bytes.length).toBeGreaterThan(2);
+    const frameSync = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
+    expect(bytes.subarray(0, 3).equals(Buffer.from('ID3')) || frameSync).toBe(true);
+    expect(bytes.includes('vide')).toBe(false);
+    expect(encodeRequests.length).toBeGreaterThan(0);
   });
 
   test('shows the API error for an unsupported link, through CORS', async ({ page, baseURL }) => {

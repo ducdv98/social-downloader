@@ -6,6 +6,7 @@ import {
   LocalProcessingError,
   type LocalProcessor,
 } from './local-processor';
+import { buildFfmpegArgs } from './ffmpeg-args';
 import type { LocalErrorCode } from './error-codes';
 import type {
   ConvertProgress,
@@ -25,19 +26,23 @@ export class BrowserLocalProcessor implements LocalProcessor {
     return new Observable((subscriber) => {
       const fail = (code: LocalErrorCode) => subscriber.error(new LocalProcessingError(code));
       const { type, tunnel } = job;
-      if (
-        (type !== 'remux' && type !== 'mute' && type !== 'merge') ||
-        tunnel.length !== (type === 'merge' ? 2 : 1)
-      )
+      const variant = type === 'audio' || type === 'gif' ? 'encode' : 'remux';
+      const primaryCount = { remux: 1, merge: 2, mute: 1, audio: 1, gif: 1 }[type];
+      const hasExtra =
+        type === 'audio' ? job.audio?.cover : variant === 'remux' && job.output.subtitles;
+      if (tunnel.length !== primaryCount + (hasExtra ? 1 : 0))
         return fail('queue.ffmpeg.unsupported_type');
+      const args = buildFfmpegArgs(job);
+      if (!args) return fail('queue.ffmpeg.no_args');
 
-      const copyType = type;
       let active: Worker | undefined;
       let startTimer: ReturnType<typeof setTimeout> | undefined;
       // getRandomValues also works on HTTP origins that use the memory fallback.
       const jobName = 'local-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
       const names: string[] = [];
       const files: File[] = [];
+      // Preserve API order: the media is input0, with any cover or subtitles last.
+      const request: ConvertRequest = { files, variant, args, output: job.output };
       function workerName(stage: string): string {
         const name = jobName + '-' + stage;
         names.push(name);
@@ -116,7 +121,7 @@ export class BrowserLocalProcessor implements LocalProcessor {
               type: 'module',
               name: workerName('convert'),
             }),
-          { files, type: copyType, output: job.output },
+          request,
           ({ duration, durationProcessed }) => {
             const percent =
               duration && duration > 0 && durationProcessed !== null

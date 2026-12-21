@@ -1,7 +1,6 @@
 import type LibAV from '@imput/libav.js-remux-cli';
-import { ffmpegArgs } from './ffmpeg-args';
 import { openStorage, retype } from './storage';
-import type { ConvertProgress, ConvertRequest } from './worker-messages';
+import type { ConvertProgress, ConvertRequest, LibAVVariant } from './worker-messages';
 
 interface Probe {
   streams?: readonly { codec_type?: string }[];
@@ -24,7 +23,6 @@ export function missingAudioChannel(
 // Import the published ESM loader by URL so its own dynamic imports resolve
 // against the same-origin asset directory in both ng serve and production.
 const base = '/_libav';
-const loaderUrl = base + '/libav-remux-cli.mjs?v=6.8.7';
 
 export function parseProgress(text: string, duration: number | null): ConvertProgress {
   const fields = Object.fromEntries(
@@ -51,7 +49,8 @@ export function parseProgress(text: string, duration: number | null): ConvertPro
 export class LibAVWrapper {
   private constructor(private readonly av: LibAV.LibAV) {}
 
-  static async open(): Promise<LibAVWrapper> {
+  static async open(variant: LibAVVariant): Promise<LibAVWrapper> {
+    const loaderUrl = `${base}/libav-${variant}-cli.mjs?v=6.8.7`;
     const { default: loader }: { default: typeof LibAV } = await import(loaderUrl);
     return new LibAVWrapper(await loader.LibAV({ base, nothreads: true, noworker: true }));
   }
@@ -78,7 +77,7 @@ export class LibAVWrapper {
   }
 
   async render(
-    { files, type, output }: ConvertRequest,
+    { files, args, output }: ConvertRequest,
     duration: number | null,
     name: string,
     progress: (event: ConvertProgress) => void,
@@ -111,7 +110,7 @@ export class LibAVWrapper {
         '-progress',
         'progress.txt',
         ...mounted.flatMap((input) => ['-i', input]),
-        ...ffmpegArgs(type, output.metadata),
+        ...args,
         outputName,
       ]);
       if (status !== 0) throw new Error('ffmpeg failed');

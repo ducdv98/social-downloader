@@ -1,3 +1,4 @@
+import type { LocalJob } from './local-processor';
 import type { FileMetadata } from '../../api/contract';
 
 export type CopyType = 'remux' | 'merge' | 'mute';
@@ -30,6 +31,46 @@ export function metadataArgs(metadata: FileMetadata | undefined): readonly strin
   });
 }
 
-export function ffmpegArgs(type: CopyType, metadata: FileMetadata | undefined): readonly string[] {
-  return [...copyArgs(type), ...metadataArgs(metadata)];
+const audioFormats = new Set(['mp3', 'm4a', 'ogg', 'opus', 'wav']);
+
+export function buildFfmpegArgs(job: LocalJob): readonly string[] | null {
+  const { type, audio, output } = job;
+  switch (type) {
+    case 'remux':
+    case 'merge':
+    case 'mute': {
+      const args = [...copyArgs(type)];
+      if (output.subtitles)
+        args.push('-c:s', output.filename.endsWith('.mp4') ? 'mov_text' : 'webvtt');
+      return [...args, ...metadataArgs(output.metadata)];
+    }
+    case 'gif':
+      return [
+        '-vf',
+        'scale=-1:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse',
+        '-loop',
+        '0',
+        '-f',
+        'gif',
+      ];
+    case 'audio': {
+      if (!audio || !audioFormats.has(audio.format)) return null;
+      const { format, bitrate } = audio;
+      const args: string[] = [];
+      if (audio.cover && format === 'mp3') {
+        args.push('-map', '0', '-map', '1');
+        if (audio.cropCover) args.push('-c:v', 'mjpeg', '-vf', 'scale=-1:720,crop=720:720');
+        else args.push('-c:v', 'copy');
+      } else {
+        args.push('-vn');
+      }
+      args.push(
+        ...(audio.copy ? ['-c:a', 'copy'] : ['-b:a', bitrate + 'k']),
+        ...metadataArgs(output.metadata),
+      );
+      if (format === 'mp3' && bitrate === '8') args.push('-ar', '12000');
+      if (format === 'opus') args.push('-vbr', 'off');
+      return [...args, '-f', format === 'm4a' ? 'ipod' : format];
+    }
+  }
 }

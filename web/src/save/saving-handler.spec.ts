@@ -276,9 +276,16 @@ describe('SavingHandler', () => {
     it.each<LocalJob>([
       job,
       { ...job, type: 'mute' },
+      {
+        ...job,
+        type: 'audio',
+        output: { type: 'audio/mpeg', filename: 'track.mp3' },
+        audio: { format: 'mp3', bitrate: '128', copy: false },
+      },
+      { ...job, type: 'gif', output: { type: 'image/gif', filename: 'clip.gif' } },
       { ...job, type: 'merge', tunnel: [TUNNEL_URL, CDN] },
     ])('saves the finished $type file once and closes the progress dialog', (input) => {
-      const file = new File(['video'], job.output.filename);
+      const file = new File(['data'], input.output.filename, { type: input.output.type });
       const result = record(handler.save(input));
       expect(process).toHaveBeenCalledExactlyOnceWith(input);
       events.next({ kind: 'progress', stage: 'save', percent: 100 });

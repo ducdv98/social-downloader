@@ -27,6 +27,11 @@
                 "output": "/_libav/"
               },
               {
+                "glob": "{libav-6.8.7.1-encode-cli.wasm.{mjs,js,wasm},libav-encode-cli.{js,mjs}}",
+                "input": "node_modules/@imput/libav.js-encode-cli/dist",
+                "output": "/_libav/"
+              },
+              {
                 "glob": "**/*",
                 "input": "public"
               }

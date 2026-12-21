@@ -1,6 +1,6 @@
 # 05: Audio extraction and gif (encode build)
 
-Status: ready-for-agent
+Status: done (2026-12-21)
 
 **Parent:** `../spec.md`
 
@@ -10,10 +10,10 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] The audio argument builder has table tests for each output format and bitrate, the low-bitrate special case, metadata, and the unsupported-format case returning no arguments
-- [ ] The gif argument builder has a table test
-- [ ] The encode build is a separate lazy asset; a build check shows the initial bundle and the remux path do not load it
-- [ ] Saving-handler specs with the fake processor cover `audio` and `gif` answers
-- [ ] One e2e test extracts audio from a tiny generated video and checks the saved file's type and that it has an audio stream only
-- [ ] The CSP still allows only the page's own origin for workers and WebAssembly
-- [ ] Lint, type check, unit tests, build and e2e pass
+- [x] The audio argument builder has table tests for each output format and bitrate, the low-bitrate special case, metadata, and the unsupported-format case returning no arguments
+- [x] The gif argument builder has a table test
+- [x] The encode build is a separate lazy asset; a build check shows the initial bundle and the remux path do not load it
+- [x] Saving-handler specs with the fake processor cover `audio` and `gif` answers
+- [x] One e2e test extracts audio from a tiny generated video and checks the saved file's type and that it has an audio stream only
+- [x] The CSP still allows only the page's own origin for workers and WebAssembly
+- [x] Lint, type check, unit tests, build and e2e pass

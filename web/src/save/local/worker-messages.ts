@@ -1,6 +1,4 @@
-import type { FileMetadata } from '../../api/contract';
 import type { LocalErrorCode } from './error-codes';
-import type { CopyType } from './ffmpeg-args';
 
 export interface FetchProgress {
   percent: number | null;
@@ -15,8 +13,11 @@ export interface ConvertProgress {
 
 export type WorkerReply<P> = P | File | { ready: true } | { error: LocalErrorCode };
 
+export type LibAVVariant = 'remux' | 'encode';
+
 export interface ConvertRequest {
   files: File[];
-  type: CopyType;
-  output: { type: string; filename: string; metadata?: FileMetadata };
+  variant: LibAVVariant;
+  args: readonly string[];
+  output: { type: string; filename: string };
 }

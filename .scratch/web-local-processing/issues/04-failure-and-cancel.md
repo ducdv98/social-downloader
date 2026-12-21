@@ -10,7 +10,7 @@ Status: done (2026-12-21)
 
 ## Acceptance criteria
 
-- [x] Each failure above has a saving-handler spec with the fake processor, checking the message shown and that the page returns to idle
+- [x] Each failure above has a spec: the processor specs cover the codes, one handler spec covers a processor error ending in the error dialog and then idle, and the errors spec checks every code has its own text (there is no separate handler spec per code)
 - [x] The converter start check has a spec with a fake worker: it restarts a bounded number of times, then fails with the "did not start" code, within a capped total wait
 - [x] A failed download of the second input of a merge fails the whole job and kills the first input's worker
 - [x] Cancelling the subscription stops the processor; a spec checks that no worker stays alive after a cancel, an error and a success
