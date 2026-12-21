@@ -1,5 +1,16 @@
 <nav class="tabs" aria-label="pages">
-  <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">save</a>
-  <a routerLink="/settings" routerLinkActive="active">settings</a>
+  <a
+    routerLink="/"
+    routerLinkActive="active"
+    [routerLinkActiveOptions]="{ exact: true }"
+    class="icon-label"
+  >
+    <app-icon name="download" />
+    save
+  </a>
+  <a routerLink="/settings" routerLinkActive="active" class="icon-label">
+    <app-icon name="settings" />
+    settings
+  </a>
 </nav>
 <router-outlet />

@@ -1,6 +1,6 @@
 <main class="settings">
   <section aria-labelledby="video-heading">
-    <h2 id="video-heading">video</h2>
+    <h2 id="video-heading" class="icon-label"><app-icon name="video" /> video</h2>
     <div class="row">
       <span id="quality-label">quality</span>
       <ng-container
@@ -44,7 +44,7 @@
   </section>
 
   <section aria-labelledby="audio-heading">
-    <h2 id="audio-heading">audio</h2>
+    <h2 id="audio-heading" class="icon-label"><app-icon name="music" /> audio</h2>
     <div class="row">
       <span id="format-label">format</span>
       <ng-container
@@ -95,7 +95,9 @@
   </section>
 
   <section aria-labelledby="local-processing-heading">
-    <h2 id="local-processing-heading">local processing</h2>
+    <h2 id="local-processing-heading" class="icon-label">
+      <app-icon name="cpu" /> local processing
+    </h2>
     <div class="row">
       <span id="local-processing-label">processing mode</span>
       <ng-container
@@ -125,7 +127,7 @@
   </section>
 
   <section aria-labelledby="instance-heading">
-    <h2 id="instance-heading">instance</h2>
+    <h2 id="instance-heading" class="icon-label"><app-icon name="server" /> instance</h2>
     <form class="field" (submit)="$event.preventDefault(); saveInstance()">
       <label for="instance-url">processing instance url</label>
       <div class="row">
@@ -166,7 +168,7 @@
   </section>
 
   <section aria-labelledby="key-heading">
-    <h2 id="key-heading">access key</h2>
+    <h2 id="key-heading" class="icon-label"><app-icon name="key" /> access key</h2>
     <form class="field" (submit)="$event.preventDefault(); saveApiKey()">
       <label for="api-key">api key</label>
       <div class="row">
@@ -204,5 +206,7 @@
     </form>
   </section>
 
-  <button uiButton type="button" class="reset" (action)="reset()">reset all settings</button>
+  <button uiButton type="button" class="reset icon-label" (action)="reset()">
+    <app-icon name="refresh" /> reset all settings
+  </button>
 </main>

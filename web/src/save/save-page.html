@@ -12,7 +12,7 @@
       aria-label="link input area"
       (keydown.enter)="submit()"
     />
-    <button *uiInputClear type="button" aria-label="clear the link">×</button>
+    <button *uiInputClear type="button" aria-label="clear the link"><app-icon name="x" /></button>
     @if (downloadable()) {
       <button
         uiButton
@@ -22,7 +22,7 @@
         [attr.aria-label]="buttonLabel()"
         (action)="submit()"
       >
-        {{ buttonText() }}
+        <app-icon [name]="buttonIcon()" [class.spin]="state() === 'think' || state() === 'check'" />
       </button>
     }
   </div>
@@ -35,10 +35,14 @@
     >
       <span uiSegmentedControlIndicator></span>
       @for (m of modes; track m) {
-        <button uiSegmentedControlItem [value]="m">{{ m }}</button>
+        <button uiSegmentedControlItem class="icon-label" [value]="m">
+          <app-icon [name]="modeIcons[m]" /> {{ m }}
+        </button>
       }
     </div>
-    <button uiButton type="button" [disabled]="busy()" (action)="paste()">paste</button>
+    <button uiButton type="button" [disabled]="busy()" class="icon-label" (action)="paste()">
+      <app-icon name="clipboard" /> paste
+    </button>
   </div>
   @if (sitekey(); as key) {
     <app-turnstile [sitekey]="key" />

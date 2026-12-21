@@ -27,11 +27,13 @@ import {
   isVideoQuality,
   normalizeInstanceUrl,
 } from './settings';
+import { Icon } from '../icons/icon';
 import { SettingsService } from './settings.service';
 
 @Component({
   selector: 'app-settings-page',
   imports: [
+    Icon,
     Select,
     SelectTrigger,
     SelectValue,

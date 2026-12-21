@@ -77,6 +77,11 @@ describe('SaveDialogView', () => {
     beforeEach(() => show({ kind: 'error', message: 'something broke' }));
 
     it('shows the title and the message', () => {
+      expect(
+        openContent()
+          .querySelector('[data-slot="dialog-title"] app-icon')
+          ?.getAttribute('data-icon'),
+      ).toBe('alert-triangle');
       expect(text('[data-slot="dialog-title"]')).toBe("couldn't save");
       expect(text('[data-slot="dialog-description"]')).toBe('something broke');
     });
@@ -187,6 +192,7 @@ describe('SaveDialogView', () => {
         expect(progress?.max).toBe(100);
         expect(openContent().textContent).toContain(`${percent}%`);
       }
+      expect(closeButton().querySelector('app-icon')?.getAttribute('data-icon')).toBe('x');
       expect(closeButton().textContent?.trim()).toBe('cancel');
       closeButton().click();
       await fixture.whenStable();

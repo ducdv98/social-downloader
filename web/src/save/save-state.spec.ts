@@ -1,4 +1,4 @@
-import { BUTTON_LABEL, BUTTON_TEXT, type DownloadState, RESET_DELAY_MS } from './save-state';
+import { BUTTON_LABEL, BUTTON_ICON, type DownloadState, RESET_DELAY_MS } from './save-state';
 
 // Step 10.4b: the download button's states
 // (cobalt web/src/components/save/buttons/DownloadButton.svelte, i18n/en/a11y/save.json).
@@ -11,19 +11,19 @@ describe('RESET_DELAY_MS', () => {
   });
 });
 
-describe('BUTTON_TEXT', () => {
+describe('BUTTON_ICON', () => {
   it.each([
-    { state: 'idle', text: '>>' },
-    { state: 'think', text: '...' },
-    { state: 'check', text: '..?' },
-    { state: 'done', text: '>>>' },
-    { state: 'error', text: '!!' },
-  ] as const)('shows $text for $state', ({ state, text }) => {
-    expect(BUTTON_TEXT[state]).toBe(text);
+    { state: 'idle', icon: 'arrow-right' },
+    { state: 'think', icon: 'loader-2' },
+    { state: 'check', icon: 'refresh' },
+    { state: 'done', icon: 'check' },
+    { state: 'error', icon: 'alert-triangle' },
+  ] as const)('shows $icon for $state', ({ state, icon }) => {
+    expect(BUTTON_ICON[state]).toBe(icon);
   });
 
   it('has an entry for every state and nothing else', () => {
-    expect(Object.keys(BUTTON_TEXT).sort()).toEqual([...STATES].sort());
+    expect(Object.keys(BUTTON_ICON).sort()).toEqual([...STATES].sort());
   });
 });
 

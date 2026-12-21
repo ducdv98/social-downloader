@@ -112,7 +112,16 @@ describe('SettingsPage: first render', () => {
   beforeEach(start);
 
   it('shows the settings sections', () => {
-    const headings = [...root().querySelectorAll('h2')].map((h) => h.textContent?.trim());
+    expect(get('button.reset app-icon').getAttribute('data-icon')).toBe('refresh');
+    const sections = [...root().querySelectorAll('h2')];
+    expect(sections.map((h) => h.querySelector('app-icon')?.getAttribute('data-icon'))).toEqual([
+      'video',
+      'music',
+      'cpu',
+      'server',
+      'key',
+    ]);
+    const headings = sections.map((h) => h.textContent?.trim());
     expect(headings).toEqual(['video', 'audio', 'local processing', 'instance', 'access key']);
   });
 

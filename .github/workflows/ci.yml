@@ -84,6 +84,9 @@ jobs:
       - name: API types are current
         run: pnpm api:types && git diff --exit-code src/api/openapi.gen.ts
 
+      - name: Icons are current
+        run: pnpm icons:gen && git diff --exit-code src/icons/icons.gen.ts
+
   e2e:
     runs-on: ubuntu-latest
     steps:

@@ -3,7 +3,7 @@
   <div *uiDialogContent class="content">
     @let d = shown();
     @if (d?.kind === 'error') {
-      <h2 uiDialogTitle>couldn't save</h2>
+      <h2 uiDialogTitle class="icon-label"><app-icon name="alert-triangle" /> couldn't save</h2>
       <p uiDialogDescription class="message">{{ d.message }}</p>
       <div class="buttons">
         <button uiDialogClose type="button">got it</button>
@@ -45,7 +45,7 @@
         <p uiDialogDescription>{{ d.percent }}%</p>
       }
       <div class="buttons">
-        <button uiDialogClose type="button">cancel</button>
+        <button uiDialogClose type="button" class="icon-label"><app-icon name="x" /> cancel</button>
       </div>
     } @else if (d?.kind === 'saving') {
       <h2 uiDialogTitle>choose how to save</h2>

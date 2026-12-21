@@ -188,8 +188,8 @@ async function settle(): Promise<void> {
   render();
 }
 
-function buttonText(): string | undefined {
-  return downloadButton()?.textContent?.trim();
+function buttonIcon(): string | null | undefined {
+  return downloadButton()?.querySelector('app-icon')?.getAttribute('data-icon');
 }
 
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
@@ -268,10 +268,16 @@ describe('SavePage: first render', () => {
 
   it('shows the three modes in order', () => {
     const items = [...root().querySelectorAll('button[uiSegmentedControlItem]')];
+    expect(items.map((item) => item.querySelector('app-icon')?.getAttribute('data-icon'))).toEqual([
+      'wand',
+      'music',
+      'volume-off',
+    ]);
     expect(items.map((item) => item.textContent?.trim())).toEqual(['auto', 'audio', 'mute']);
   });
 
   it('enables the paste button', () => {
+    expect(pasteButton().querySelector('app-icon')?.getAttribute('data-icon')).toBe('clipboard');
     expect(pasteButton().disabled).toBe(false);
   });
 
@@ -285,7 +291,8 @@ describe('SavePage: the link box', () => {
 
   it('shows the download button, idle, for a valid link', () => {
     type(LINK);
-    expect(buttonText()).toBe('>>');
+    expect(clearButton()?.querySelector('app-icon')?.getAttribute('data-icon')).toBe('x');
+    expect(buttonIcon()).toBe('arrow-right');
     expect(downloadButton()?.getAttribute('aria-label')).toBe('download');
     expect(downloadButton()?.disabled).toBe(false);
   });
@@ -393,7 +400,8 @@ describe('SavePage: button states', () => {
   });
 
   it('thinks while the request runs', () => {
-    expect(buttonText()).toBe('...');
+    expect(downloadButton()?.querySelector('app-icon.spin')).toBeTruthy();
+    expect(buttonIcon()).toBe('loader-2');
     expect(downloadButton()?.getAttribute('aria-label')).toBe('processing the link...');
   });
 
@@ -413,7 +421,7 @@ describe('SavePage: button states', () => {
   ])('is done after a $name answer', ({ response }) => {
     api.answer(response);
     render();
-    expect(buttonText()).toBe('>>>');
+    expect(buttonIcon()).toBe('check');
     expect(downloadButton()?.getAttribute('aria-label')).toBe('downloading done');
     expect(downloadButton()?.disabled).toBe(true);
     expect(input().disabled).toBe(true);
@@ -422,23 +430,23 @@ describe('SavePage: button states', () => {
   it('shows the error after an error answer', () => {
     api.answer(LINK_INVALID);
     render();
-    expect(buttonText()).toBe('!!');
+    expect(buttonIcon()).toBe('alert-triangle');
     expect(downloadButton()?.getAttribute('aria-label')).toBe('downloading error');
     expect(downloadButton()?.disabled).toBe(true);
   });
 
   it.each([
-    { name: 'done', response: REDIRECT, text: '>>>' },
-    { name: 'error', response: LINK_INVALID, text: '!!' },
-  ])('stays $name until RESET_DELAY_MS, then goes back to idle', async ({ response, text }) => {
+    { name: 'done', response: REDIRECT, icon: 'check' },
+    { name: 'error', response: LINK_INVALID, icon: 'alert-triangle' },
+  ])('stays $name until RESET_DELAY_MS, then goes back to idle', async ({ response, icon }) => {
     api.answer(response);
     await vi.advanceTimersByTimeAsync(RESET_DELAY_MS - 1);
     render();
-    expect(buttonText()).toBe(text);
+    expect(buttonIcon()).toBe(icon);
 
     await vi.advanceTimersByTimeAsync(1);
     render();
-    expect(buttonText()).toBe('>>');
+    expect(buttonIcon()).toBe('arrow-right');
     expect(downloadButton()?.getAttribute('aria-label')).toBe('download');
     expect(downloadButton()?.disabled).toBe(false);
     expect(input().disabled).toBe(false);
@@ -455,7 +463,7 @@ describe('SavePage: button states', () => {
   it('waits for the answer however long it takes; the timeout belongs to ApiService', async () => {
     await vi.advanceTimersByTimeAsync(60_000);
     render();
-    expect(buttonText()).toBe('...');
+    expect(buttonIcon()).toBe('loader-2');
   });
 
   it('can send again once it is back to idle', async () => {
@@ -464,7 +472,7 @@ describe('SavePage: button states', () => {
     render();
     press('Enter');
     expect(api.bodies).toHaveLength(2);
-    expect(buttonText()).toBe('...');
+    expect(buttonIcon()).toBe('loader-2');
   });
 
   it('stops listening for the answer when the page is destroyed', () => {
@@ -666,7 +674,8 @@ describe('SavePage: tunnel answers', () => {
 
   it('checks while the tunnel is probed', () => {
     expect(api.probes).toEqual([TUNNEL_URL]);
-    expect(buttonText()).toBe('..?');
+    expect(downloadButton()?.querySelector('app-icon.spin')).toBeTruthy();
+    expect(buttonIcon()).toBe('refresh');
     expect(downloadButton()?.getAttribute('aria-label')).toBe('verifying download...');
     expect(downloadButton()?.disabled).toBe(true);
     expect(input().disabled).toBe(true);
@@ -675,21 +684,21 @@ describe('SavePage: tunnel answers', () => {
   it('does not start the reset while it checks', async () => {
     await vi.advanceTimersByTimeAsync(RESET_DELAY_MS * 4);
     render();
-    expect(buttonText()).toBe('..?');
+    expect(buttonIcon()).toBe('refresh');
   });
 
   it('opens the tunnel after a good probe, then is done', () => {
     api.answerProbe(true);
     render();
     expect(downloader.opened).toEqual([TUNNEL_URL]);
-    expect(buttonText()).toBe('>>>');
+    expect(buttonIcon()).toBe('check');
   });
 
   it('shows the error after a failed probe', () => {
     api.answerProbe(false);
     render();
     expect(downloader.opened).toEqual([]);
-    expect(buttonText()).toBe('!!');
+    expect(buttonIcon()).toBe('alert-triangle');
   });
 
   it('goes back to idle RESET_DELAY_MS after the probe answers', async () => {
@@ -697,10 +706,10 @@ describe('SavePage: tunnel answers', () => {
     api.answerProbe(true);
     await vi.advanceTimersByTimeAsync(RESET_DELAY_MS - 1);
     render();
-    expect(buttonText()).toBe('>>>');
+    expect(buttonIcon()).toBe('check');
     await vi.advanceTimersByTimeAsync(1);
     render();
-    expect(buttonText()).toBe('>>');
+    expect(buttonIcon()).toBe('arrow-right');
   });
 
   it('stops waiting for the probe when the page is destroyed', () => {
@@ -763,7 +772,7 @@ describe('SavePage: downloads and dialogs', () => {
     render();
     expect(localEvents.observed).toBe(false);
     expect(fixture.componentInstance['dialog']()).toBeNull();
-    expect(buttonText()).toBe('>>');
+    expect(buttonIcon()).toBe('arrow-right');
     expect(input().disabled).toBe(false);
   });
 
@@ -786,10 +795,10 @@ describe('SavePage: downloads and dialogs', () => {
       );
       await vi.advanceTimersByTimeAsync(RESET_DELAY_MS - 1);
       render();
-      expect(buttonText()).toBe('!!');
+      expect(buttonIcon()).toBe('alert-triangle');
       await vi.advanceTimersByTimeAsync(1);
       render();
-      expect(buttonText()).toBe('>>');
+      expect(buttonIcon()).toBe('arrow-right');
       expect(input().disabled).toBe(false);
     },
   );
@@ -837,7 +846,7 @@ describe('SavePage: downloads and dialogs', () => {
     await answer(LINK_INVALID);
     await vi.advanceTimersByTimeAsync(RESET_DELAY_MS);
     render();
-    expect(buttonText()).toBe('>>');
+    expect(buttonIcon()).toBe('arrow-right');
     expect(dialogTitle()).toBe("couldn't save");
   });
 });
@@ -853,7 +862,7 @@ describe('SavePage: paste', () => {
     expect(readText).toHaveBeenCalledTimes(1);
     expect(input().value).toBe(LINK);
     expect(api.bodies).toEqual([{ url: LINK }]);
-    expect(buttonText()).toBe('...');
+    expect(buttonIcon()).toBe('loader-2');
   });
 
   it('sends the chosen mode with a pasted link', async () => {
@@ -933,7 +942,7 @@ describe('SavePage: the #<url> prefill', () => {
     start();
     expect(input().value).toBe(LINK);
     expect(api.bodies).toEqual([{ url: LINK }]);
-    expect(buttonText()).toBe('...');
+    expect(buttonIcon()).toBe('loader-2');
   });
 
   it('accepts a link that is not encoded', () => {

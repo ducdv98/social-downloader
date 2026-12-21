@@ -7,11 +7,20 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@ui-sdk/angular/dialog';
+import { Icon } from '../icons/icon';
 import type { SaveDialog } from './saving-handler';
 
 @Component({
   selector: 'app-save-dialog',
-  imports: [Dialog, DialogBackdrop, DialogContent, DialogTitle, DialogDescription, DialogClose],
+  imports: [
+    Icon,
+    Dialog,
+    DialogBackdrop,
+    DialogContent,
+    DialogTitle,
+    DialogDescription,
+    DialogClose,
+  ],
   templateUrl: './save-dialog.html',
   styleUrl: './save-dialog.css',
 })

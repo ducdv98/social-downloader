@@ -1,1 +1,8 @@
 @import '@ui-sdk/core/web.css';
+
+.icon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}

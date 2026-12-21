@@ -9,18 +9,22 @@ import {
   SegmentedControlItem,
 } from '@ui-sdk/angular/segmented-control';
 import { type Subscription, concat, map, switchMap, timer } from 'rxjs';
+import type { DownloadMode } from '../api/contract';
+import type { IconName } from '../icons/icons.gen';
+import { Icon } from '../icons/icon';
 import { ApiService } from '../api/api.service';
 import { TurnstileWidget } from '../auth/turnstile-widget';
 import { MAX_LINK_LENGTH, isValidLink, linkFromHash, linkFromPaste } from './link';
 import { SaveDialogView } from './save-dialog';
 import { DOWNLOAD_MODES, isDownloadMode, requestBody } from '../settings/settings';
 import { SettingsService } from '../settings/settings.service';
-import { BUTTON_LABEL, BUTTON_TEXT, type DownloadState, RESET_DELAY_MS } from './save-state';
+import { BUTTON_LABEL, BUTTON_ICON, type DownloadState, RESET_DELAY_MS } from './save-state';
 import { SavingHandler } from './saving-handler';
 
 @Component({
   selector: 'app-save-page',
   imports: [
+    Icon,
     Input,
     InputGroup,
     InputClear,
@@ -46,13 +50,18 @@ export class SavePage implements OnInit {
   private submission?: Subscription;
 
   protected readonly maxLength = MAX_LINK_LENGTH;
+  protected readonly modeIcons = {
+    auto: 'wand',
+    audio: 'music',
+    mute: 'volume-off',
+  } satisfies Record<DownloadMode, IconName>;
   protected readonly modes = DOWNLOAD_MODES;
   protected readonly link = signal('');
   protected readonly mode = computed(() => this.settingsService.settings().downloadMode);
   protected readonly state = signal<DownloadState>('idle');
   protected readonly busy = computed(() => this.state() !== 'idle');
   protected readonly downloadable = computed(() => isValidLink(this.link()));
-  protected readonly buttonText = computed(() => BUTTON_TEXT[this.state()]);
+  protected readonly buttonIcon = computed(() => BUTTON_ICON[this.state()]);
   protected readonly buttonLabel = computed(() => BUTTON_LABEL[this.state()]);
   protected readonly dialog = this.saving.dialog;
   // cobalt state/turnstile.ts:8-16: the widget only for an instance with a
