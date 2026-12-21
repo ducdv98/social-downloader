@@ -59,3 +59,7 @@ Angular CLI does not come with an end-to-end testing framework by default. You c
 For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
 
 The Tabler Icons licence is included in the [third-party notices](./THIRD-PARTY-NOTICES.md).
+
+## Icons
+
+UI icons come from Tabler Icons (see `THIRD-PARTY-NOTICES.md`). Add a name to `src/icons/icon-names.json` and run `pnpm icons:gen`. The app icons in `public/` are built from `brand/*.svg` with `pnpm icons:app` (it needs the Chromium that `pnpm exec playwright install chromium` installs).

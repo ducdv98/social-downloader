@@ -202,3 +202,11 @@ Take one batch per session (ADR 0036). Tick boxes as you go.
 - [x] 14.5 Audio extraction, gif (encode build) and subtitles
 - [x] 14.6 Docs: ADR 0035 amendment, parity table, this phase
 
+## Phase 15: Web client icons
+
+**Goal:** the web client has icons in its controls and its own app icon. Spec and tickets: `.scratch/web-icons/`.
+**Concepts:** generating typed code from a package, inline SVG, reduced motion, favicons and the web app manifest.
+
+- [x] 15.1 Tabler icons: generator, `app-icon` component, icons in the controls and navigation
+- [x] 15.2 App icon: original logo, favicon, Apple touch icon, manifest, page title
+

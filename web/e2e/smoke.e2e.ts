@@ -146,6 +146,45 @@ test.describe('offline', () => {
     expect(response.status()).toBe(404);
   });
 
+  test('has its own title, favicon, manifest and icons', async ({ page, request }) => {
+    const info: InstanceInfo = {
+      cobalt: { version: '1', url: API, startTime: '0', services: ['e2e'] },
+      git: {},
+    };
+    await page.route(`${API}/`, (route) =>
+      route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: info }),
+    );
+    await page.goto('/');
+    await expect(page).toHaveTitle('social downloader');
+    const links = await page
+      .locator('head link[rel~="icon"], head link[rel="apple-touch-icon"]')
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('href')));
+    expect(links).toEqual(['icon.svg', 'favicon.ico', 'apple-touch-icon.png']);
+
+    const manifest = await request.get('/site.webmanifest');
+    expect(manifest.status()).toBe(200);
+    expect(manifest.headers()['content-type']).toContain('manifest+json');
+    const body = (await manifest.json()) as { icons: { src: string; type: string }[] };
+    expect(body.icons.map((icon) => icon.src)).toEqual([
+      '/icon-192.png',
+      '/icon-512.png',
+      '/icon-maskable-512.png',
+    ]);
+
+    for (const [path, type] of [
+      ['/icon.svg', 'image/svg+xml'],
+      ['/favicon.ico', 'image/x-icon'],
+      ['/apple-touch-icon.png', 'image/png'],
+      ...body.icons.map((icon) => [icon.src, icon.type]),
+    ]) {
+      const response = await request.get(path);
+      expect(response.status(), path).toBe(200);
+      expect(response.headers()['content-type'], path).toContain(type);
+      // Not hashed, so never cached for a year.
+      expect(response.headers()['cache-control'], path).toBe('no-cache');
+    }
+  });
+
   test('has no inline script in index.html', async ({ request }) => {
     const html = await (await request.get('/')).text();
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
