@@ -56,6 +56,50 @@ async function submit(page: Page, link: string): Promise<void> {
   await box.press('Enter');
 }
 
+async function downloadLocalJob(
+  page: Page,
+  job: Extract<ApiResponse, { status: 'local-processing' }>,
+  fixtures: { filename: string; contentType: string }[],
+): Promise<Buffer> {
+  const headers = { 'access-control-allow-origin': '*' };
+  const info: InstanceInfo = {
+    cobalt: { version: '1', url: API, startTime: '0', services: ['e2e'] },
+    git: {},
+  };
+  await page.route(`${API}/`, async (route) => {
+    const post = route.request().method() === 'POST';
+    if (post)
+      expect(route.request().postDataJSON()).toMatchObject({ localProcessing: 'preferred' });
+    await route.fulfill({ headers, json: post ? job : info });
+  });
+  for (const [index, fixture] of fixtures.entries()) {
+    await page.route(job.tunnel[index], (route) =>
+      route.fulfill({
+        headers,
+        contentType: fixture.contentType,
+        path: join(__dirname, 'fixtures', fixture.filename),
+      }),
+    );
+  }
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'settings',
+      JSON.stringify({
+        schemaVersion: 1,
+        localProcessing: 'preferred',
+      }),
+    ),
+  );
+  await page.goto('/');
+  const downloadEvent = page.waitForEvent('download');
+  await submit(page, STREAMABLE);
+  const download = await downloadEvent;
+  expect(download.suggestedFilename()).toBe(job.output.filename);
+  const path = await download.path();
+  if (!path) throw new Error('Missing downloaded file');
+  return readFile(path);
+}
+
 test.describe('offline', () => {
   test('serves the save page with the security headers', async ({ page }) => {
     const response = await page.goto('/');
@@ -99,51 +143,38 @@ test.describe('offline', () => {
   });
 
   test('remuxes a tunnel file in the browser', async ({ page }) => {
-    const url = 'https://cdn.e2e.invalid/in.mp4';
-    const headers = { 'access-control-allow-origin': '*' };
-    const info: InstanceInfo = {
-      cobalt: { version: '1', url: API, startTime: '0', services: ['e2e'] },
-      git: {},
-    };
-    const job: ApiResponse = {
-      status: 'local-processing',
-      type: 'remux',
-      service: 'e2e',
-      tunnel: [url],
-      output: { type: 'video/mp4', filename: 'e2e-remux.mp4' },
-    };
-    await page.route(`${API}/`, async (route) => {
-      const post = route.request().method() === 'POST';
-      if (post)
-        expect(route.request().postDataJSON()).toMatchObject({ localProcessing: 'preferred' });
-      await route.fulfill({ headers, json: post ? job : info });
-    });
-    await page.route(url, (route) =>
-      route.fulfill({
-        headers,
-        contentType: 'video/mp4',
-        path: join(__dirname, 'fixtures/tiny.mp4'),
-      }),
+    const bytes = await downloadLocalJob(
+      page,
+      {
+        status: 'local-processing',
+        type: 'remux',
+        service: 'e2e',
+        tunnel: ['https://cdn.e2e.invalid/in.mp4'],
+        output: { type: 'video/mp4', filename: 'e2e-remux.mp4' },
+      },
+      [{ filename: 'tiny.mp4', contentType: 'video/mp4' }],
     );
-    await page.addInitScript(() =>
-      localStorage.setItem(
-        'settings',
-        JSON.stringify({
-          schemaVersion: 1,
-          localProcessing: 'preferred',
-        }),
-      ),
-    );
-    await page.goto('/');
-    const downloadEvent = page.waitForEvent('download');
-    await submit(page, STREAMABLE);
-    const download = await downloadEvent;
-    expect(download.suggestedFilename()).toBe('e2e-remux.mp4');
-    const path = await download.path();
-    if (!path) throw new Error('Missing downloaded file');
-    const bytes = await readFile(path);
     expect(bytes.length).toBeGreaterThan(8);
     expect(bytes.toString('ascii', 4, 8)).toBe('ftyp');
+  });
+
+  test('merges a video and an audio tunnel file in the browser', async ({ page }) => {
+    const bytes = await downloadLocalJob(
+      page,
+      {
+        status: 'local-processing',
+        type: 'merge',
+        service: 'e2e',
+        tunnel: ['https://cdn.e2e.invalid/video.mp4', 'https://cdn.e2e.invalid/audio.m4a'],
+        output: { type: 'video/mp4', filename: 'e2e-merge.mp4', metadata: { title: 'e2e title' } },
+      },
+      [
+        { filename: 'tiny-video.mp4', contentType: 'video/mp4' },
+        { filename: 'tiny-audio.m4a', contentType: 'audio/mp4' },
+      ],
+    );
+    expect(bytes.toString('ascii', 4, 8)).toBe('ftyp');
+    for (const text of ['vide', 'soun', 'e2e title']) expect(bytes.includes(text)).toBe(true);
   });
 
   test('shows the API error for an unsupported link, through CORS', async ({ page, baseURL }) => {

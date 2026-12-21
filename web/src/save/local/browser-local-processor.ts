@@ -18,19 +18,31 @@ export class BrowserLocalProcessor implements LocalProcessor {
   process(job: LocalJob): Observable<LocalEvent> {
     return new Observable((subscriber) => {
       const fail = (code: string) => subscriber.error(new LocalProcessingError(code));
-      if (job.type !== 'remux' || job.tunnel.length !== 1)
+      const { type, tunnel } = job;
+      if (
+        (type !== 'remux' && type !== 'mute' && type !== 'merge') ||
+        tunnel.length !== (type === 'merge' ? 2 : 1)
+      )
         return fail('queue.ffmpeg.unsupported_type');
 
+      const copyType = type;
       let active: Worker | undefined;
       // getRandomValues also works on HTTP origins that use the memory fallback.
-      const name = 'remux-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
+      const jobName = 'local-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
+      const names: string[] = [];
+      const files: File[] = [];
+      function workerName(stage: string): string {
+        const name = jobName + '-' + stage;
+        names.push(name);
+        return name;
+      }
+
       subscriber.add(() => {
-        if (!active) return;
-        active.terminate();
+        active?.terminate();
         // Termination can interrupt the worker before its finally block.
         void navigator.storage
           ?.getDirectory?.()
-          .then((root) => root.removeEntry(name))
+          .then((root) => Promise.allSettled(names.map((name) => root.removeEntry(name))))
           .catch(() => undefined);
       });
 
@@ -56,10 +68,10 @@ export class BrowserLocalProcessor implements LocalProcessor {
         };
       }
 
-      function convert(file: File) {
+      function convert() {
         const worker = new Worker(new URL('./ffmpeg.worker', import.meta.url), {
           type: 'module',
-          name,
+          name: workerName('convert'),
         });
         listen<ConvertProgress>(
           worker,
@@ -80,21 +92,34 @@ export class BrowserLocalProcessor implements LocalProcessor {
           },
         );
         subscriber.next({ kind: 'progress', stage: 'convert', percent: null });
-        worker.postMessage({ file, output: job.output } satisfies ConvertRequest);
+        worker.postMessage({ files, type: copyType, output: job.output } satisfies ConvertRequest);
       }
 
-      try {
+      function download(index: number) {
         const worker = new Worker(new URL('./fetch.worker', import.meta.url), {
           type: 'module',
-          name,
+          name: workerName('fetch-' + index),
         });
         listen<FetchProgress>(
           worker,
-          ({ percent }) => subscriber.next({ kind: 'progress', stage: 'download', percent }),
-          convert,
+          ({ percent }) =>
+            subscriber.next({
+              kind: 'progress',
+              stage: 'download',
+              percent: percent === null ? null : ((index + percent / 100) / tunnel.length) * 100,
+            }),
+          (file) => {
+            files.push(file);
+            if (files.length === tunnel.length) convert();
+            else download(index + 1);
+          },
         );
         subscriber.next({ kind: 'progress', stage: 'download', percent: null });
-        worker.postMessage({ url: job.tunnel[0] });
+        worker.postMessage({ url: tunnel[index] });
+      }
+
+      try {
+        download(0);
       } catch {
         fail('queue.generic_error');
       }

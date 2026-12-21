@@ -1,3 +1,6 @@
+import type { FileMetadata } from '../../api/contract';
+import type { CopyType } from './ffmpeg-args';
+
 export interface FetchProgress {
   percent: number | null;
   size: number;
@@ -12,6 +15,7 @@ export interface ConvertProgress {
 export type WorkerReply<P> = P | File | { error: string };
 
 export interface ConvertRequest {
-  file: File;
-  output: { type: string; filename: string };
+  files: File[];
+  type: CopyType;
+  output: { type: string; filename: string; metadata?: FileMetadata };
 }

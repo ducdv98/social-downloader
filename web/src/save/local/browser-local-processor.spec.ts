@@ -7,7 +7,10 @@ class FakeWorker {
   onerror?: () => void;
   postMessage = vi.fn();
   terminate = vi.fn();
-  constructor() {
+  constructor(
+    _url: URL,
+    readonly options: WorkerOptions,
+  ) {
     FakeWorker.workers.push(this);
   }
   send(data: unknown): void {
@@ -81,11 +84,78 @@ it.each([true, false])('maps worker failure (bare event %s)', (bare) => {
 });
 
 it.each<LocalJob>([
-  { ...job, type: 'mute' },
+  { ...job, type: 'merge' },
+  { ...job, type: 'mute', tunnel: [] },
+  { ...job, type: 'audio' },
+  { ...job, type: 'gif' },
   { ...job, tunnel: ['a', 'b'] },
 ])('rejects unsupported jobs before creating a worker', (input) => {
   expect(run(input).error).toHaveBeenCalledWith(
     expect.objectContaining({ code: 'queue.ffmpeg.unsupported_type' }),
   );
   expect(FakeWorker.workers).toHaveLength(0);
+});
+
+const merge: LocalJob = {
+  ...job,
+  type: 'merge',
+  tunnel: ['video', 'audio'],
+  output: { ...job.output, metadata: { title: 'Example' } },
+};
+
+it('fetches each merge input in order, reports whole-job progress, then converts both', () => {
+  const { events } = run(merge);
+  const workers = FakeWorker.workers;
+  expect(workers).toHaveLength(1);
+  expect(workers[0].postMessage).toHaveBeenCalledWith({ url: 'video' });
+  workers[0].send({ percent: 60, size: 3 });
+  workers[0].send(file);
+  expect(workers).toHaveLength(2);
+  expect(workers[1].postMessage).toHaveBeenCalledWith({ url: 'audio' });
+  workers[1].send({ percent: null, size: 1 });
+  workers[1].send({ percent: 20, size: 2 });
+  expect(events).toEqual(
+    [null, 30, null, null, 60].map((percent) => ({
+      kind: 'progress',
+      stage: 'download',
+      percent,
+    })),
+  );
+  const audio = new File(['audio'], 'track');
+  workers[1].send(audio);
+  const request = workers[2].postMessage.mock.calls[0][0];
+  expect(request).toEqual({ files: [file, audio], type: 'merge', output: merge.output });
+  expect(request.files[0]).toBe(file);
+  expect(request.files[1]).toBe(audio);
+  const names = workers.map((worker) => worker.options.name);
+  expect(names.every(Boolean)).toBe(true);
+  expect(new Set(names).size).toBe(3);
+  workers[2].send(file);
+  for (const worker of workers) expect(worker.terminate).toHaveBeenCalledOnce();
+});
+
+it('sends a single file for mute', () => {
+  run({ ...job, type: 'mute' });
+  FakeWorker.workers[0].send(file);
+  expect(FakeWorker.workers[1].postMessage).toHaveBeenCalledWith({
+    type: 'mute',
+    files: [file],
+    output: job.output,
+  });
+});
+
+it('cancels the second fetch and cleans up both storage names', async () => {
+  const removeEntry = vi.fn();
+  vi.stubGlobal('navigator', { storage: { getDirectory: async () => ({ removeEntry }) } });
+  const { subscription } = run(merge);
+  FakeWorker.workers[0].send(file);
+  const workers = FakeWorker.workers;
+  subscription.unsubscribe();
+  workers[1].send(file);
+  expect(workers).toHaveLength(2);
+  await Promise.resolve();
+  for (const worker of workers) {
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(removeEntry).toHaveBeenCalledWith(worker.options.name);
+  }
 });

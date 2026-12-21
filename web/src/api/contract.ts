@@ -16,3 +16,4 @@ export type VideoQuality = Schemas['VideoQuality'];
 export type AudioFormat = Schemas['AudioFormat'];
 export type AudioBitrate = Schemas['AudioBitrate'];
 export type LocalProcessing = Schemas['LocalProcessing'];
+export type FileMetadata = Schemas['FileMetadata'];

@@ -272,9 +272,14 @@ describe('SavingHandler', () => {
       output: { type: 'video/mp4', filename: 'a.mp4' },
     };
 
-    it('saves the finished file once and closes the progress dialog', () => {
+    it.each<LocalJob>([
+      job,
+      { ...job, type: 'mute' },
+      { ...job, type: 'merge', tunnel: [TUNNEL_URL, CDN] },
+    ])('saves the finished $type file once and closes the progress dialog', (input) => {
       const file = new File(['video'], job.output.filename);
-      const result = record(handler.save(job));
+      const result = record(handler.save(input));
+      expect(process).toHaveBeenCalledExactlyOnceWith(input);
       events.next({ kind: 'progress', stage: 'save', percent: 100 });
       events.next({ kind: 'done', file });
       expect(downloader.saveFile).toHaveBeenCalledExactlyOnceWith(file);

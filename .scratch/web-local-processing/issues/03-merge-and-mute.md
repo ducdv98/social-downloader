@@ -1,6 +1,6 @@
 # 03: Merge and mute
 
-Status: ready-for-agent
+Status: done (2026-12-21)
 
 **Parent:** `../spec.md`
 
@@ -10,9 +10,9 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] The argument builder has table tests for `merge` (video and audio copied) and `mute` (audio dropped)
-- [ ] The metadata argument builder has table tests: known keys become metadata pairs, unknown keys and non-string values are ignored, control characters are stripped, and the subtitle language targets the first subtitle stream
-- [ ] A `merge` answer with two tunnel URLs fetches both inputs in order and passes both to the converter
-- [ ] A saving-handler spec with the fake processor covers `merge` and `mute` answers
-- [ ] One e2e test merges a tiny generated video and audio pair and checks the saved file has both streams
-- [ ] Lint, type check, unit tests, build and e2e pass
+- [x] The argument builder has table tests for `merge` (video and audio copied) and `mute` (audio dropped)
+- [x] The metadata argument builder has table tests: known keys become metadata pairs, unknown keys and non-string values are ignored, control characters are stripped, and the subtitle language targets the first subtitle stream
+- [x] A `merge` answer with two tunnel URLs fetches both inputs in order and passes both to the converter
+- [x] A saving-handler spec with the fake processor covers `merge` and `mute` answers
+- [x] One e2e test merges a tiny generated video and audio pair and checks the saved file has both streams
+- [x] Lint, type check, unit tests, build and e2e pass

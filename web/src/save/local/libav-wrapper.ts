@@ -1,5 +1,5 @@
 import type LibAV from '@imput/libav.js-remux-cli';
-import { copyArgs } from './ffmpeg-args';
+import { ffmpegArgs } from './ffmpeg-args';
 import { openStorage, retype } from './storage';
 import type { ConvertProgress, ConvertRequest } from './worker-messages';
 
@@ -63,7 +63,7 @@ export class LibAVWrapper {
   }
 
   async render(
-    { file, output }: ConvertRequest,
+    { files, type, output }: ConvertRequest,
     duration: number | null,
     name: string,
     progress: (event: ConvertProgress) => void,
@@ -71,11 +71,17 @@ export class LibAVWrapper {
     const format = /\.([a-z0-9]+)$/i.exec(output.filename)?.[1];
     if (!format) throw new Error('Missing output format');
     const outputName = 'output.' + format.toLowerCase();
-    await this.av.mkreadaheadfile('input0', file);
-    await this.av.mkwriterdev(outputName);
-    await this.av.mkwriterdev('progress.txt');
-    const storage = await openStorage(file.size, name);
+    const mounted: string[] = [];
+    const totalSize = files.reduce((sum, file) => sum + file.size, 0);
+    const storage = await openStorage(totalSize, name);
     try {
+      for (const [index, file] of files.entries()) {
+        const input = 'input' + index;
+        await this.av.mkreadaheadfile(input, file);
+        mounted.push(input);
+      }
+      await this.av.mkwriterdev(outputName);
+      await this.av.mkwriterdev('progress.txt');
       this.av.onwrite = (path, pos, bytes) => {
         if (path === outputName) storage.write(bytes, pos);
         if (path === 'progress.txt') {
@@ -89,15 +95,17 @@ export class LibAVWrapper {
         'error',
         '-progress',
         'progress.txt',
-        '-i',
-        'input0',
-        ...copyArgs('remux'),
+        ...mounted.flatMap((input) => ['-i', input]),
+        ...ffmpegArgs(type, output.metadata),
         outputName,
       ]);
       if (status !== 0) throw new Error('ffmpeg failed');
       return retype(await storage.finish(), output.type);
     } finally {
-      await storage.dispose();
+      await Promise.all([
+        storage.dispose(),
+        ...mounted.map((input) => this.av.unlinkreadaheadfile(input)),
+      ]);
     }
   }
 

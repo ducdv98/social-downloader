@@ -10,9 +10,9 @@ self.onmessage = async ({ data }: MessageEvent<ConvertRequest>) => {
   try {
     ff = await LibAVWrapper.open();
     failure = 'queue.ffmpeg.probe_failed';
-    const info = await ff.probe(data.file);
+    const info = await ff.probe(data.files[0]);
     if (!info.format) return send({ error: 'queue.ffmpeg.no_input_format' });
-    if (!data.file.type) return send({ error: 'queue.ffmpeg.no_input_type' });
+    if (data.files.some((file) => !file.type)) return send({ error: 'queue.ffmpeg.no_input_type' });
     const seconds = Number(info.format.duration);
     const duration = Number.isFinite(seconds) && seconds > 0 ? seconds : null;
     failure = 'queue.ffmpeg.crashed';
