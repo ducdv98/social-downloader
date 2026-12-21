@@ -77,3 +77,16 @@ twitter, vimeo, vk, youtube. **None missing.**
 | `CUSTOM_INNERTUBE_CLIENT`, `YOUTUBE_SESSION_*`, `YOUTUBE_PLAYER_ID`, `SUPPORTED_CLIENTS` | not applicable: yt-dlp replaces the client emulation (ADR 0042) |
 | `SO_REUSEPORT` | not applicable (ADR 0028) |
 | Metrics, health, structured logs | ours: cobalt has none (ADR 0022, 0023, 0043) |
+
+## Web client (`web/`)
+
+| cobalt behaviour | Port |
+|---|---|
+| `localProcessing` setting (`disabled`, `preferred`, `forced`) sent with every request | match |
+| `local-processing` answers run ffmpeg in the browser: `remux`, `merge`, `mute`, `audio`, `gif`, metadata, subtitles, cover art | match for the arguments (same flag rules) |
+| Fetch worker, ffmpeg worker, OPFS with a memory fallback, two libav.js builds (remux and encode) | match, both builds load only when a job needs them |
+| Threaded libav.js (needs cross-origin isolation) | deviates on purpose: single-threaded, so the Turnstile frame and thumbnails keep loading (ADR 0050) |
+| Tunnels are fetched in reversed order | deviates, harmless: we pass inputs in API order, ffmpeg's stream selection does not depend on it, and the cover case was checked against real wasm |
+| Processing queue popover with several jobs and retries of a failed job | missing on purpose: one job at a time, with a progress dialog and a cancel button |
+| Worker start check (10 restarts of 5 s) | deviates: a `ready` message from each worker, 3 attempts of 4 s |
+

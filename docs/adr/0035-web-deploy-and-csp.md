@@ -68,3 +68,18 @@ small `<script>`.
   `WEB_DEFAULT_API` argument.
 - TLS is not handled here: a reverse proxy in front of both services terminates it, as for
   the API (ADR 0025).
+
+## Amendment 2026-12-21: workers and WebAssembly for local processing (ADR 0050)
+The web client now runs ffmpeg in the browser for `local-processing` answers, so the policy
+gains exactly two things and nothing else:
+
+- `script-src` adds `'wasm-unsafe-eval'`, the allowance for compiling WebAssembly. It does
+  not allow `eval` or `new Function`.
+- `worker-src 'self'` (new). The fetch and converter workers are bundled with the app and the
+  libav.js loaders sit under `/_libav/` on the page's own origin. There is no `blob:` source.
+
+`connect-src *` already covered the fetch worker's tunnel requests. `frame-src` and the
+Cloudflare entry in `script-src` did not change. `security-headers.conf` and the `CSP`
+constant in `web/e2e/smoke.e2e.ts` changed together, as the Consequences above require.
+nginx also serves `.mjs` and `.wasm` with a JavaScript and a `application/wasm` type, caches
+them like other versioned files, and compresses `.wasm`.

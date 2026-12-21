@@ -190,3 +190,15 @@ Take one batch per session (ADR 0036). Tick boxes as you go.
 - [x] 13.9 Env gates: `FORCE_LOCAL_PROCESSING`, `ENABLE_DEPRECATED_YOUTUBE_HLS`, `YOUTUBE_ALLOW_BETTER_AUDIO`, `PROCESSING_PRIORITY` (ADR 0046)
 - [x] 13.10 Outbound proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) and direct ffmpeg loopback (ADR 0044)
 
+## Phase 14: Web client local processing
+
+**Goal:** the web client runs `local-processing` answers in the browser, like cobalt's. Spec and tickets: `.scratch/web-local-processing/`.
+**Concepts:** web workers, WebAssembly (libav.js), OPFS, Content Security Policy for workers and wasm, cross-origin isolation and why we skip it.
+
+- [x] 14.1 `localProcessing` setting and request field
+- [x] 14.2 Remux in the browser: `LocalProcessor` port, fetch and ffmpeg workers, storage, CSP and nginx, e2e (ADR 0050)
+- [x] 14.3 Merge, mute and metadata arguments
+- [x] 14.4 Failure messages, worker start check and cancel
+- [x] 14.5 Audio extraction, gif (encode build) and subtitles
+- [x] 14.6 Docs: ADR 0035 amendment, parity table, this phase
+
