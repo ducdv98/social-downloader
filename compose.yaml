@@ -6,6 +6,8 @@ services:
     image: social-downloader:local
     init: true                 # tini as process 1: forwards signals, reaps ffmpeg children
     read_only: true            # the app writes nothing to disk (ADR 0025)
+    tmpfs:
+      - /tmp                   # Python's tempfile needs one writable directory (open question 107)
     restart: unless-stopped
     ports:
       - "127.0.0.1:9000:9000"  # this machine only; a reverse proxy faces the internet
