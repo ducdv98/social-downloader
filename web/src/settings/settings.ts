@@ -3,6 +3,7 @@ import type {
   AudioBitrate,
   AudioFormat,
   DownloadMode,
+  LocalProcessing,
   VideoQuality,
 } from '../api/contract';
 
@@ -17,6 +18,7 @@ export interface Settings {
   readonly videoQuality: VideoQuality;
   readonly audioFormat: AudioFormat;
   readonly audioBitrate: AudioBitrate;
+  readonly localProcessing: LocalProcessing;
   readonly convertGif: boolean;
   readonly allowH265: boolean;
   readonly tiktokFullAudio: boolean;
@@ -27,12 +29,13 @@ export interface Settings {
 
 export type ToggleKey = 'convertGif' | 'allowH265' | 'tiktokFullAudio' | 'alwaysProxy';
 
-// cobalt's defaults (defaults.ts:23-43), which are also our server's (ApiRequest).
+// Match ApiRequest defaults so a fresh client sends only the URL.
 export const DEFAULT_SETTINGS: Settings = {
   downloadMode: 'auto',
   videoQuality: '1080',
   audioFormat: 'mp3',
   audioBitrate: '128',
+  localProcessing: 'disabled',
   convertGif: true,
   allowH265: false,
   tiktokFullAudio: false,
@@ -57,6 +60,8 @@ export const VIDEO_QUALITIES: readonly VideoQuality[] = [
 export const AUDIO_FORMATS: readonly AudioFormat[] = ['best', 'mp3', 'ogg', 'wav', 'opus'];
 export const AUDIO_BITRATES: readonly AudioBitrate[] = ['320', '256', '128', '96', '64', '8'];
 
+export const LOCAL_PROCESSING: readonly LocalProcessing[] = ['disabled', 'preferred', 'forced'];
+
 // cobalt SettingsInput.svelte:34; our domain/apikey.py UUID_PATTERN.
 export const API_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -68,6 +73,7 @@ export const isDownloadMode = oneOf(DOWNLOAD_MODES);
 export const isVideoQuality = oneOf(VIDEO_QUALITIES);
 export const isAudioFormat = oneOf(AUDIO_FORMATS);
 export const isAudioBitrate = oneOf(AUDIO_BITRATES);
+export const isLocalProcessing = oneOf(LOCAL_PROCESSING);
 
 export function normalizeInstanceUrl(value: string): string | null {
   const trimmed = value.trim();
@@ -97,6 +103,7 @@ const FIELD_GUARDS: { readonly [K in keyof Settings]: (value: unknown) => value 
   videoQuality: isVideoQuality,
   audioFormat: isAudioFormat,
   audioBitrate: isAudioBitrate,
+  localProcessing: isLocalProcessing,
   convertGif: isBoolean,
   allowH265: isBoolean,
   tiktokFullAudio: isBoolean,
@@ -160,6 +167,7 @@ const REQUEST_KEYS = [
   'videoQuality',
   'audioFormat',
   'audioBitrate',
+  'localProcessing',
   'convertGif',
   'allowH265',
   'tiktokFullAudio',

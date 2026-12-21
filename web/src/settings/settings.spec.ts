@@ -4,6 +4,7 @@ import {
   AUDIO_FORMATS,
   DEFAULT_SETTINGS,
   DOWNLOAD_MODES,
+  LOCAL_PROCESSING,
   SCHEMA_VERSION,
   STORAGE_KEY,
   type Settings,
@@ -12,6 +13,7 @@ import {
   isAudioBitrate,
   isAudioFormat,
   isDownloadMode,
+  isLocalProcessing,
   isVideoQuality,
   normalizeInstanceUrl,
   oneOf,
@@ -36,12 +38,13 @@ describe('constants', () => {
     expect(STORAGE_KEY).toBe('settings');
   });
 
-  it("uses cobalt's defaults, which are also the server's", () => {
+  it("uses the server's defaults", () => {
     expect(DEFAULT_SETTINGS).toEqual({
       downloadMode: 'auto',
       videoQuality: '1080',
       audioFormat: 'mp3',
       audioBitrate: '128',
+      localProcessing: 'disabled',
       convertGif: true,
       allowH265: false,
       tiktokFullAudio: false,
@@ -98,6 +101,7 @@ describe('the list guards', () => {
   it.each([
     { name: 'isDownloadMode', guard: isDownloadMode, values: DOWNLOAD_MODES },
     { name: 'isVideoQuality', guard: isVideoQuality, values: VIDEO_QUALITIES },
+    { name: 'isLocalProcessing', guard: isLocalProcessing, values: LOCAL_PROCESSING },
     { name: 'isAudioFormat', guard: isAudioFormat, values: AUDIO_FORMATS },
     { name: 'isAudioBitrate', guard: isAudioBitrate, values: AUDIO_BITRATES },
   ])('$name accepts its own list', ({ guard, values }) => {
@@ -112,6 +116,7 @@ describe('the list guards', () => {
       expect(isDownloadMode(value)).toBe(false);
       expect(isVideoQuality(value)).toBe(false);
       expect(isAudioFormat(value)).toBe(false);
+      expect(isLocalProcessing(value)).toBe(false);
       expect(isAudioBitrate(value)).toBe(false);
     },
   );
@@ -183,12 +188,21 @@ describe('parseSettings', () => {
     expect(parseSettings(stored({}))).toEqual(DEFAULT_SETTINGS);
   });
 
+  it('keeps existing version 1 preferences and defaults missing localProcessing to disabled', () => {
+    expect(parseSettings('{"schemaVersion":1,"videoQuality":"720"}')).toEqual({
+      ...DEFAULT_SETTINGS,
+      videoQuality: '720',
+      localProcessing: 'disabled',
+    });
+  });
+
   it('reads every field', () => {
     const settings: Settings = {
       downloadMode: 'audio',
       videoQuality: '720',
       audioFormat: 'opus',
       audioBitrate: '320',
+      localProcessing: 'preferred',
       convertGif: false,
       allowH265: true,
       tiktokFullAudio: true,
@@ -204,6 +218,7 @@ describe('parseSettings', () => {
     { key: 'videoQuality', value: 1080 },
     { key: 'audioFormat', value: 'flac' },
     { key: 'audioBitrate', value: '512' },
+    { key: 'localProcessing', value: 'automatic' },
     { key: 'convertGif', value: 'false' },
     { key: 'allowH265', value: 1 },
     { key: 'tiktokFullAudio', value: null },
@@ -255,6 +270,11 @@ describe('serializeSettings', () => {
     });
   });
 
+  it.each(['preferred', 'forced'] as const)('round-trips localProcessing %s', (localProcessing) => {
+    const settings = { ...DEFAULT_SETTINGS, localProcessing };
+    expect(parseSettings(serializeSettings(settings))).toEqual(settings);
+  });
+
   it('round-trips through parseSettings', () => {
     const settings: Settings = {
       ...DEFAULT_SETTINGS,
@@ -270,6 +290,11 @@ describe('serializeSettings', () => {
 describe('requestBody', () => {
   it('sends only the url for the defaults', () => {
     expect(requestBody(URL_, DEFAULT_SETTINGS)).toEqual({ url: URL_ });
+  });
+
+  it.each(['preferred', 'forced'] as const)('includes localProcessing %s', (localProcessing) => {
+    const settings = { ...DEFAULT_SETTINGS, localProcessing };
+    expect(requestBody(URL_, settings)).toEqual({ url: URL_, localProcessing });
   });
 
   it('sends every request field that differs from the defaults', () => {
@@ -309,6 +334,7 @@ describe('requestBody', () => {
       videoQuality: '4320',
       audioFormat: 'opus',
       audioBitrate: '320',
+      localProcessing: 'preferred',
       convertGif: false,
       allowH265: true,
       tiktokFullAudio: true,

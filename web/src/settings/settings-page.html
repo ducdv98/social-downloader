@@ -94,6 +94,36 @@
     </label>
   </section>
 
+  <section aria-labelledby="local-processing-heading">
+    <h2 id="local-processing-heading">local processing</h2>
+    <div class="row">
+      <span id="local-processing-label">processing mode</span>
+      <ng-container
+        uiSelect
+        [items]="localProcessingOptions"
+        [value]="settings().localProcessing"
+        (valueChange)="setLocalProcessing($event)"
+      >
+        <button
+          uiSelectTrigger
+          aria-labelledby="local-processing-heading local-processing-label"
+          aria-describedby="local-processing-help"
+          class="local-processing"
+        >
+          <span uiSelectValue></span>
+        </button>
+        <div *uiSelectContent class="options">
+          @for (option of localProcessingOptions; track option) {
+            <div uiSelectItem [value]="option">{{ option }}</div>
+          }
+        </div>
+      </ng-container>
+    </div>
+    <p id="local-processing-help" class="help">
+      local processing asks to run conversions in your browser instead of on the server.
+    </p>
+  </section>
+
   <section aria-labelledby="instance-heading">
     <h2 id="instance-heading">instance</h2>
     <form class="field" (submit)="$event.preventDefault(); saveInstance()">

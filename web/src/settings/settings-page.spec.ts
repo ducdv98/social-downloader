@@ -57,11 +57,13 @@ function get<T extends Element>(selector: string): T {
   return element;
 }
 
-function trigger(name: 'quality' | 'format' | 'bitrate'): HTMLButtonElement {
+type SelectName = 'quality' | 'format' | 'bitrate' | 'local-processing';
+
+function trigger(name: SelectName): HTMLButtonElement {
   return get<HTMLButtonElement>(`button.${name}`);
 }
 
-async function choose(name: 'quality' | 'format' | 'bitrate', label: string): Promise<void> {
+async function choose(name: SelectName, label: string): Promise<void> {
   trigger(name).click();
   await settle();
   const option = [...document.querySelectorAll<HTMLElement>('[data-slot="select-item"]')].find(
@@ -109,12 +111,13 @@ function stored(): unknown {
 describe('SettingsPage: first render', () => {
   beforeEach(start);
 
-  it('shows the four sections', () => {
+  it('shows the settings sections', () => {
     const headings = [...root().querySelectorAll('h2')].map((h) => h.textContent?.trim());
-    expect(headings).toEqual(['video', 'audio', 'instance', 'access key']);
+    expect(headings).toEqual(['video', 'audio', 'local processing', 'instance', 'access key']);
   });
 
   it('shows the default choices', () => {
+    expect(trigger('local-processing').textContent?.trim()).toBe('disabled');
     expect(trigger('quality').textContent?.trim()).toBe('1080');
     expect(trigger('format').textContent?.trim()).toBe('mp3');
     expect(trigger('bitrate').textContent?.trim()).toBe('128');
@@ -185,10 +188,12 @@ describe('SettingsPage: choices and switches', () => {
   });
 
   it.each([
+    { name: 'local-processing', label: 'preferred', change: { localProcessing: 'preferred' } },
+    { name: 'local-processing', label: 'forced', change: { localProcessing: 'forced' } },
     { name: 'quality', label: '720', change: { videoQuality: '720' } },
     { name: 'format', label: 'ogg', change: { audioFormat: 'ogg' } },
     { name: 'bitrate', label: '64', change: { audioBitrate: '64' } },
-  ] as const)('saves the $name chosen', async ({ name, label, change }) => {
+  ] as const)('saves $label for $name', async ({ name, label, change }) => {
     await choose(name, label);
     expect(service.settings()).toEqual({ ...DEFAULT_SETTINGS, ...change });
     expect(stored()).toEqual({ schemaVersion: 1, ...change });
@@ -219,6 +224,7 @@ describe('SettingsPage: choices and switches', () => {
   it.each([
     { method: 'setVideoQuality', value: '1080p' },
     { method: 'setAudioFormat', value: null },
+    { method: 'setLocalProcessing', value: 'auto' },
     { method: 'setAudioBitrate', value: 128 },
   ] as const)('ignores a value its guard rejects in $method', ({ method, value }) => {
     // Bracket access reaches the protected handler with a value the select never sends.

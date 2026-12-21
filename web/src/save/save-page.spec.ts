@@ -501,6 +501,17 @@ describe('SavePage: settings', () => {
     });
   });
 
+  it.each(['preferred', 'forced'])(
+    'sends the stored localProcessing choice %s',
+    (localProcessing) => {
+      storeSettings({ localProcessing });
+      start();
+      type(LINK);
+      press('Enter');
+      expect(api.bodies).toEqual([{ url: LINK, localProcessing }]);
+    },
+  );
+
   it('sends the stored settings that differ from the defaults', () => {
     storeSettings({ audioFormat: 'opus', audioBitrate: '320', convertGif: false });
     start();

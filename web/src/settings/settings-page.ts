@@ -17,11 +17,13 @@ import { Switch, SwitchThumb } from '@ui-sdk/angular/switch';
 import {
   AUDIO_BITRATES,
   AUDIO_FORMATS,
+  LOCAL_PROCESSING,
   type ToggleKey,
   VIDEO_QUALITIES,
   isApiKey,
   isAudioBitrate,
   isAudioFormat,
+  isLocalProcessing,
   isVideoQuality,
   normalizeInstanceUrl,
 } from './settings';
@@ -53,6 +55,7 @@ export class SettingsPage {
   protected readonly qualities = [...VIDEO_QUALITIES];
   protected readonly formats = [...AUDIO_FORMATS];
   protected readonly bitrates = [...AUDIO_BITRATES];
+  protected readonly localProcessingOptions = [...LOCAL_PROCESSING];
   protected readonly instanceDraft = linkedSignal(() => this.settings().instanceUrl);
   protected readonly apiKeyDraft = linkedSignal(() => this.settings().apiKey);
   protected readonly instanceValid = computed(
@@ -75,6 +78,12 @@ export class SettingsPage {
   protected setAudioBitrate(value: unknown): void {
     if (isAudioBitrate(value)) {
       this.service.update({ audioBitrate: value });
+    }
+  }
+
+  protected setLocalProcessing(value: unknown): void {
+    if (isLocalProcessing(value)) {
+      this.service.update({ localProcessing: value });
     }
   }
 
