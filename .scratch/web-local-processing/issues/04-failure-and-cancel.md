@@ -17,3 +17,8 @@ Status: done (2026-12-21)
 - [x] Every new error code has a text, and a spec fails if a code lacks one
 - [x] The old unsupported code, its text and its spec no longer exist
 - [x] Lint, type check, unit tests and the build pass
+
+
+## Comments
+
+2026-12-21, review after the last ticket: the browser e2e tests for remux, merge and audio pass against the real nginx image; the e2e tests that need the API fail in this environment (PROGRESS.md open question 107). The e2e checks read the file name and the file's first bytes, not the saved media type or the full stream list; the stream and type checks were done with real libav.js output and `ffprobe` under Node. Handler-level specs cover one processor error; each error code's text and the processor's code mapping have their own specs.

@@ -19,9 +19,10 @@ thumbnails from CDNs we don't control (ADR 0035), and neither would load.
 
 ## Decision
 
-- Use only the plain `wasm` variant of libav.js, with no threads. Copy only its
-  five files into the build under `/_libav/`; the threaded and asm.js variants
-  stay out of the build.
+- Use only the plain `wasm` variant of libav.js, with no threads, in two builds:
+  `remux` (copy only, for remux, merge, mute and subtitles) and `encode` (mp3, ogg,
+  opus, m4a and gif). Copy five files per build into `/_libav/`; the threaded and
+  asm.js variants stay out of the build. Both packages are pinned to one version.
 - Serve those files from the page's own origin. The converter runs in module
   workers created through the Angular build, so nothing is fetched from a
   third-party host.
@@ -32,7 +33,7 @@ thumbnails from CDNs we don't control (ADR 0035), and neither would load.
   same one-year immutable caching as other versioned files (the libav file names
   carry the library version).
 - The converter loads only when a job runs, so the initial bundle is unchanged
-  (354.9 kB).
+  (354.9 kB), and the encode build loads only for an audio or gif job.
 
 ## Consequences
 
@@ -41,5 +42,6 @@ thumbnails from CDNs we don't control (ADR 0035), and neither would load.
 - If threads are wanted later, the page needs isolation headers, and the Turnstile
   frame and the thumbnails need `Cross-Origin-Resource-Policy` or CORS support
   from their hosts. That is a separate decision.
-- The first conversion downloads about 2.4 MB of WebAssembly; browsers cache it
-  after that.
+- The first remux, merge or mute downloads about 2.4 MB of WebAssembly. The first audio
+  or gif job downloads about 10.4 MB (nginx compresses it on the wire). Browsers cache both
+  after that, and a page that never converts locally downloads neither.

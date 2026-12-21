@@ -23,3 +23,8 @@ Failure paths beyond a plain error message, cancel, and the converter start chec
 - [x] The unsupported-stub code path and its spec are deleted
 - [x] An ADR records the single-threaded decision and the deviation from cobalt
 - [x] Lint, type check, unit tests, build and e2e pass
+
+
+## Comments
+
+2026-12-21, review after the last ticket: the browser e2e tests for remux, merge and audio pass against the real nginx image; the e2e tests that need the API fail in this environment (PROGRESS.md open question 107). The e2e checks read the file name and the file's first bytes, not the saved media type or the full stream list; the stream and type checks were done with real libav.js output and `ffprobe` under Node. Handler-level specs cover one processor error; each error code's text and the processor's code mapping have their own specs.

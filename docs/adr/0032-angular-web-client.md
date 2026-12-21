@@ -79,3 +79,9 @@ Consequences:
   in `package.json`, and a `pnpm-workspace.yaml` whose `allowBuilds` denies the install
   scripts of `esbuild`, `lmdb`, `msgpackr-extract` and `@parcel/watcher`. Tests and the
   build pass with them denied (checked with a probe), so the file stays as generated.
+
+## Amendment 2026-12-21: in-browser processing is now in scope (ADR 0050)
+The line above that puts `local-processing` and libav.js out of scope is superseded: the web
+client runs those answers in the browser (Phase 14, ADR 0050). The licence rule stays: the
+error texts, the argument lists and the component code are written for this project, and a
+review on 2026-12-21 caught and fixed copied wording.

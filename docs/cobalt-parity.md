@@ -82,7 +82,7 @@ twitter, vimeo, vk, youtube. **None missing.**
 
 | cobalt behaviour | Port |
 |---|---|
-| `localProcessing` setting (`disabled`, `preferred`, `forced`) sent with every request | match |
+| `localProcessing` setting (`disabled`, `preferred`, `forced`), sent when it isn't the default `disabled` | match (ADR 0034 amendment) |
 | `local-processing` answers run ffmpeg in the browser: `remux`, `merge`, `mute`, `audio`, `gif`, metadata, subtitles, cover art | match for the arguments (same flag rules) |
 | Fetch worker, ffmpeg worker, OPFS with a memory fallback, two libav.js builds (remux and encode) | match, both builds load only when a job needs them |
 | Threaded libav.js (needs cross-origin isolation) | deviates on purpose: single-threaded, so the Turnstile frame and thumbnails keep loading (ADR 0050) |

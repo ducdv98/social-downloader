@@ -15,8 +15,9 @@ export function missingAudioChannel(
   return (
     fileCount === 1 &&
     outputType.startsWith('audio') &&
-    streams?.length === 1 &&
-    streams[0].codec_type !== 'audio'
+    streams !== undefined &&
+    streams.length > 0 &&
+    streams.every((stream) => stream.codec_type !== 'audio')
   );
 }
 

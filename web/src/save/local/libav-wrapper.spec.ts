@@ -14,7 +14,8 @@ it.each([
   [1, 'audio/mp4', ['audio'], false],
   [1, 'video/mp4', ['video'], false],
   [2, 'audio/mp4', ['video'], false],
-  [1, 'audio/mp4', ['video', 'subtitle'], false],
+  [1, 'audio/mp4', ['video', 'subtitle'], true],
+  [1, 'audio/mp4', ['video', 'audio'], false],
   [1, 'audio/mp4', [], false],
 ] as const)('checks %i file(s) for %s with streams %j', (count, type, codecs, expected) => {
   expect(

@@ -120,7 +120,7 @@ it.each([undefined, { ...audio, format: 'unknown' }])('rejects unusable audio in
 it.each([undefined, { title: 'tag' }])('builds a looping GIF for metadata %j', (metadata) => {
   expect(buildFfmpegArgs({ ...job, type: 'gif', output: { ...job.output, metadata } })).toEqual([
     '-vf',
-    'scale=-1:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse',
+    'scale=iw:ih:flags=lanczos,split[a][b];[a]palettegen[pal];[b][pal]paletteuse',
     '-loop',
     '0',
     '-f',

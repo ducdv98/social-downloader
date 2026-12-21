@@ -30,7 +30,7 @@ importers:
         specifier: 6.8.7
         version: 6.8.7
       '@imput/libav.js-remux-cli':
-        specifier: ^6.8.7
+        specifier: 6.8.7
         version: 6.8.7
       '@ui-sdk/angular':
         specifier: 0.1.0-beta.25

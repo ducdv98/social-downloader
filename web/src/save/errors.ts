@@ -37,19 +37,52 @@ export const ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
     "cloudflare turnstile is taking too long to check if you're not a bot. try again, but if it takes way too long again, you can try: disabling weird browser extensions, changing networks, using a different browser, or checking your device for malware.",
   ],
 
-  // Browser processing workers.
-  ['queue.worker_didnt_start', "couldn't start a processing worker"],
-  ['queue.generic_error', 'processing worker crashed, see console for details'],
-  ['queue.fetch.network', "couldn't download the file through the tunnel, check your connection"],
-  ['queue.fetch.bad_response', "couldn't access the file tunnel"],
-  ['queue.ffmpeg.probe_failed', "couldn't probe this file, it may be unsupported or corrupted"],
-  ['queue.ffmpeg.out_of_memory', "not enough available memory, can't continue"],
-  ['queue.ffmpeg.no_input_format', "the file's format isn't supported"],
-  ['queue.ffmpeg.no_input_type', "the file's type isn't supported"],
-  ['queue.ffmpeg.crashed', 'ffmpeg worker crashed, see console for details'],
-  ['queue.ffmpeg.no_render', 'ffmpeg render is empty, something very odd happened'],
-  ['queue.ffmpeg.no_args', "ffmpeg worker didn't get required arguments"],
-  ['queue.ffmpeg.no_audio_channel', 'this video has no audio track, nothing to do'],
+  // Browser processing workers (ours: ADR 0032 forbids copying cobalt's texts).
+  [
+    'queue.worker_didnt_start',
+    "the converter didn't start in your browser. reload the page and try again.",
+  ],
+  [
+    'queue.generic_error',
+    'the converter stopped unexpectedly. try again, and check the browser console if it keeps happening.',
+  ],
+  [
+    'queue.fetch.network',
+    "couldn't download the file through the tunnel. check your connection and try again.",
+  ],
+  [
+    'queue.fetch.bad_response',
+    'the tunnel refused to send the file. the link may have expired, so try saving it again.',
+  ],
+  [
+    'queue.ffmpeg.probe_failed',
+    "couldn't read this file. it may be damaged or in a format the browser converter doesn't know.",
+  ],
+  [
+    'queue.ffmpeg.out_of_memory',
+    'the browser ran out of memory while converting this file. try a smaller video or another download mode.',
+  ],
+  [
+    'queue.ffmpeg.no_input_format',
+    'the downloaded file has no format the browser converter can read.',
+  ],
+  [
+    'queue.ffmpeg.no_input_type',
+    "the downloaded file didn't say what kind of media it is, so the converter can't use it.",
+  ],
+  [
+    'queue.ffmpeg.crashed',
+    'the conversion failed in your browser. try again, or try another download mode.',
+  ],
+  ['queue.ffmpeg.no_render', 'the conversion finished but produced an empty file.'],
+  [
+    'queue.ffmpeg.no_args',
+    'the instance answered without the details needed to convert this file.',
+  ],
+  [
+    'queue.ffmpeg.no_audio_channel',
+    "this video has no audio track, so there's no sound to extract.",
+  ],
   [
     'queue.ffmpeg.unsupported_type',
     "this kind of conversion can't run in the browser yet, try another download mode",

@@ -47,7 +47,8 @@ export function buildFfmpegArgs(job: LocalJob): readonly string[] | null {
     case 'gif':
       return [
         '-vf',
-        'scale=-1:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse',
+        // ffmpeg's documented palette recipe: one palette per clip, then dithered frames.
+        'scale=iw:ih:flags=lanczos,split[a][b];[a]palettegen[pal];[b][pal]paletteuse',
         '-loop',
         '0',
         '-f',

@@ -43,7 +43,7 @@ jobs:
 
       - name: Tests
         run: uv run pytest
-  
+
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -76,6 +76,10 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      # The application builder bundles workers with esbuild, which doesn't type-check them.
+      - name: Worker types
+        run: pnpm typecheck:workers
 
       - name: API types are current
         run: pnpm api:types && git diff --exit-code src/api/openapi.gen.ts

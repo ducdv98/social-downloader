@@ -92,3 +92,11 @@ Consequences: 10.9's Content Security Policy must allow `challenges.cloudflare.c
 `script-src` and `frame-src`, as cobalt's does. Cloudflare's published test keys
 (sitekey `1x00000000000000000000AA`, secrets `1x0000000000000000000000000000000AA` to
 pass and `2x0000000000000000000000000000000AA` to fail) make the flow testable locally.
+
+## Amendment 2026-12-21: `localProcessing` is now a setting (ADR 0050)
+`localProcessing` leaves the "left out" list above. It has three values, `disabled`
+(default), `preferred` and `forced`, a control on the settings page, and a guard like every
+other field. It follows the rule for the request body: only a value that differs from the
+default is sent, so a new user's request is still just the URL. No schema version change was
+needed, because the file stores only what differs from the defaults and an older file reads
+as `disabled`.
