@@ -189,6 +189,9 @@ Take one batch per session (ADR 0036). Tick boxes as you go.
   - [ ] Verify a Bilibili download through the chunk reader (ticket 08).
 - [x] 13.9 Env gates: `FORCE_LOCAL_PROCESSING`, `ENABLE_DEPRECATED_YOUTUBE_HLS`, `YOUTUBE_ALLOW_BETTER_AUDIO`, `PROCESSING_PRIORITY` (ADR 0046)
 - [x] 13.10 Outbound proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) and direct ffmpeg loopback (ADR 0044)
+- [x] 13.11 YouTube from a datacenter IP: yt-dlp limited to the `visionos` client, because the default TVHTML5 URLs answer 403 (2026-12-19, ADR 0051, amends 0042)
+  - [ ] Check VisionOS on made-for-kids, age-restricted, live and long videos, on a second IP, and without Node.
+  - [ ] Report a stream rejected upstream as an error with a log line, not an empty HTTP 500.
 
 ## Phase 14: Web client local processing
 
