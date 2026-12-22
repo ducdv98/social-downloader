@@ -171,7 +171,7 @@ def test_the_cookie_of_the_store_is_handed_to_yt_dlp(tmp_path: Path) -> None:
 def test_yt_dlp_is_limited_to_the_visionos_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """ADR 0050: yt-dlp's default client mix returns TVHTML5 URLs that YouTube rejects
+    """ADR 0051: yt-dlp's default client mix returns TVHTML5 URLs that YouTube rejects
     with 403 from a datacenter IP, and they shadow the working VisionOS URLs."""
     import http.cookiejar
 

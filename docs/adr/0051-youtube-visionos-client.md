@@ -1,4 +1,4 @@
-# 0050: Limit yt-dlp to the VisionOS client for YouTube
+# 0051: Limit yt-dlp to the VisionOS client for YouTube
 
 - **Status:** Accepted
 - **Date:** 2026-12-19
